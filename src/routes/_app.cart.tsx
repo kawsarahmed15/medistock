@@ -4547,6 +4547,8 @@ function CheckoutFlowDialog({
         selectCustomer(matchedCustomers[activeCustPickIdx - 1]);
       }
     } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
       setShowPicker(false);
     }
   };

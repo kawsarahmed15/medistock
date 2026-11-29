@@ -663,6 +663,7 @@ function AddPurchasePage() {
       pickSupplier(matchedSuppliers[activeSupplierMatchIdx]);
       setSupplierSearchFocused(false);
     } else if (e.key === "Escape") {
+      e.preventDefault();
       setSupplierSearchFocused(false);
     }
   };

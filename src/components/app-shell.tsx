@@ -114,10 +114,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       if (e.key === "Escape") {
         if (e.defaultPrevented) return;
 
-        // If a modal, dialog, or sheet is open, allow it to close naturally
+        // If a modal, dialog, menu, listbox, or sheet is open, allow it to close naturally
         const hasOpenDialog = Boolean(
           document.querySelector(
-            '[role="dialog"], [role="alertdialog"], [data-radix-portal] [data-state="open"]'
+            '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-portal] [data-state="open"]'
           )
         );
         if (hasOpenDialog) return;

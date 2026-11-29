@@ -73,9 +73,10 @@ function PurchaseDetailsPage() {
     }
   }, [purchase]);
 
+  // Backspace → go back one page (Escape is handled globally by AppShell)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" || e.key === "Backspace") {
+      if (!e.defaultPrevented && e.key === "Backspace") {
         const tag = (e.target as HTMLElement)?.tagName;
         const isTyping =
           tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" ||

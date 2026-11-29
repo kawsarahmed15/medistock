@@ -128,10 +128,10 @@ function BillDetailPage() {
   const gstNumber = bill?.pharmacyGstNumber || session?.gstNumber || "";
   const drugLicNo = bill?.pharmacyDrugLicNo || session?.drugLicNo || "";
 
-  // Escape / Backspace → go back one page
+  // Backspace → go back one page (Escape is handled globally by AppShell)
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key !== "Backspace" && e.key !== "Escape") return;
+      if (e.defaultPrevented || e.key !== "Backspace") return;
       const tag = (e.target as HTMLElement)?.tagName;
       const isTyping =
         tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" ||

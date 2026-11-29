@@ -39,7 +39,7 @@ export function GlobalSearch() {
     };
   }, [open]);
 
-  // Global keyboard shortcut: "/" or Ctrl/Cmd+K to focus
+  // Global keyboard shortcut: "/" or Ctrl/Cmd+K to focus, Escape to close dropdown
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
@@ -55,14 +55,15 @@ export function GlobalSearch() {
         e.preventDefault();
         inputRef.current?.focus();
       }
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && (open || document.activeElement === inputRef.current)) {
+        e.preventDefault();
         inputRef.current?.blur();
         setOpen(false);
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open]);
 
   // Click outside to close
   useEffect(() => {

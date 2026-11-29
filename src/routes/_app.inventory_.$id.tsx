@@ -143,27 +143,18 @@ function ProductDetails() {
   }, [id]);
 
   useEffect(() => {
+    if (!batchDialogOpen || !confirmingBatchChange) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (batchDialogOpen) {
-          if (confirmingBatchChange) {
-            e.preventDefault();
-            setConfirmingBatchChange(false);
-          }
-          return;
-        }
         e.preventDefault();
-        if (typeof window !== "undefined" && window.history.state?.__TSR_index > 0) {
-          window.history.back();
-        } else {
-          navigate({ to: "/inventory" });
-        }
+        e.stopPropagation();
+        setConfirmingBatchChange(false);
       }
     };
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [navigate, batchDialogOpen, confirmingBatchChange]);
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [batchDialogOpen, confirmingBatchChange]);
 
   const startEdit = () => {
     setEditForm({

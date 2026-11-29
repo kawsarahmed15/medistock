@@ -116,6 +116,7 @@ export function NewSaleCustomerPage() {
       pickCustomer(nameMatches[activeMatchIdx]);
       setNameFocused(false);
     } else if (e.key === "Escape") {
+      e.preventDefault();
       setNameFocused(false);
     }
   };
