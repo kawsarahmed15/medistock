@@ -104,6 +104,15 @@ vhDomain                  medistock.teklin.in
 vhAliases                 www.medistock.teklin.in
 enableGzip                1
 
+context /.well-known/acme-challenge {
+  location                /usr/local/lsws/Example/html/.well-known/acme-challenge
+  allowBrowse             1
+  rewrite  {
+    enable                  0
+  }
+  addDefaultCharset       off
+}
+
 context /api {
   type                    proxy
   handler                 node_medistock_api
@@ -130,7 +139,11 @@ vhssl  {
 }
 EOF
 
-  /usr/local/lsws/bin/lswsctrl restart
+  if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files lsws.service >/dev/null 2>&1; then
+    systemctl restart lsws
+  else
+    /usr/local/lsws/bin/lswsctrl restart
+  fi
 }
 
 cd "$PROJECT_DIR"
