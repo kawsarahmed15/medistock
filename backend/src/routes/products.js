@@ -638,10 +638,16 @@ router.get("/:id/history", async (req, res, next) => {
     }
 
     const [rows] = await pool.query(
-      `SELECT id, action, quantity, balance, notes, invoice_no, created_at
-       FROM product_history
-       WHERE product_id = ? AND user_id = ?
-       ORDER BY created_at DESC`,
+      `SELECT ph.id, ph.action, ph.quantity, ph.balance, ph.notes, ph.invoice_no, ph.created_at,
+              b.id AS bill_id,
+              b.customer_name AS customer_name,
+              p.id AS purchase_id,
+              p.supplier_name AS supplier_name
+       FROM product_history ph
+       LEFT JOIN bills b ON b.user_id = ph.user_id AND b.number = ph.invoice_no
+       LEFT JOIN purchases p ON p.user_id = ph.user_id AND p.number = ph.invoice_no
+       WHERE ph.product_id = ? AND ph.user_id = ?
+       ORDER BY ph.created_at DESC`,
       [targetProductId, req.auth.userId],
     );
     res.json(rows);

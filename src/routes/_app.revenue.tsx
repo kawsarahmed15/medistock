@@ -40,16 +40,19 @@ import { ReportsOverviewSkeleton, TableSkeleton } from "@/components/loading-ske
 import { cn } from "@/lib/utils";
 
 type Range = "today" | "yesterday" | "7d" | "30d" | "month" | "last_month" | "year" | "custom" | "all";
-type RevenueSearch = { range?: Range; from?: string; to?: string };
+type RevenueTab = "overview" | "financial";
+type RevenueSearch = { range?: Range; from?: string; to?: string; tab?: RevenueTab };
 
 export const Route = createFileRoute("/_app/revenue")({
   validateSearch: (search: Record<string, unknown>): RevenueSearch => {
     const valid: Range[] = ["today", "yesterday", "7d", "30d", "month", "last_month", "year", "custom", "all"];
     const r = search.range as string | undefined;
+    const t = search.tab as string | undefined;
     return {
       range: valid.includes(r as Range) ? (r as Range) : undefined,
       from: typeof search.from === "string" ? search.from : undefined,
       to: typeof search.to === "string" ? search.to : undefined,
+      tab: t === "overview" || t === "financial" ? t : undefined,
     };
   },
   component: RevenuePage,
@@ -109,12 +112,29 @@ function rangeBounds(range: Range, from?: string, to?: string): { start: Date; e
 function RevenuePage() {
   const [bills, setBills] = useState<Bill[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
-  const [activeTab, setActiveTab] = useState<"overview" | "financial">("overview");
   const { session } = useAuth();
   const expiryDays = session?.expiryDays ?? 60;
   const lowStockQty = session?.lowStockQty ?? 10;
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
+
+  const [activeTab, setActiveTabState] = useState<RevenueTab>(
+    search.tab === "financial" ? "financial" : "overview",
+  );
+
+  useEffect(() => {
+    if (search.tab === "financial" || search.tab === "overview") {
+      setActiveTabState(search.tab);
+    }
+  }, [search.tab]);
+
+  const setActiveTab = (tab: RevenueTab) => {
+    setActiveTabState(tab);
+    navigate({
+      search: (prev: RevenueSearch) => ({ ...prev, tab }),
+      replace: true,
+    });
+  };
 
   const range: Range = search.range ?? "30d";
 
@@ -374,7 +394,7 @@ function RevenuePage() {
         0,
       ) - filteredPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
 
-    return { totalRevenue, totalTax, avgBill, profit, cash, online, pendingCredit };
+    return { totalRevenue, totalTax, avgBill, totalCost: cost, profit, cash, online, pendingCredit };
   }, [filteredBills, filteredPayments]);
 
   const detailData = useMemo(() => {
@@ -701,7 +721,7 @@ function RevenuePage() {
       icon: IndianRupee,
       tint: "bg-success/15 text-success",
       to: "/revenue",
-      search: { range: "month" },
+      search: { tab: "financial", range: "month" },
     },
     {
       label: "Low stock",
@@ -1308,6 +1328,23 @@ function RevenuePage() {
               Detailed breakdown of contributing entries.
             </DialogDescription>
           </DialogHeader>
+
+          {detailType === "profit" && (
+            <div className="grid grid-cols-2 gap-3 mb-2">
+              <div className="rounded-lg border bg-muted/40 p-3.5">
+                <div className="text-xs uppercase tracking-wide text-muted-foreground">Total Cost</div>
+                <div className="mt-1 text-xl font-bold tabular-nums text-foreground">
+                  {formatMoney(stats.totalCost)}
+                </div>
+              </div>
+              <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3.5">
+                <div className="text-xs uppercase tracking-wide text-muted-foreground">Profit</div>
+                <div className={`mt-1 text-xl font-bold tabular-nums ${stats.profit >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>
+                  {formatMoney(stats.profit)}
+                </div>
+              </div>
+            </div>
+          )}
 
           {detailType === "credit" ? (
             <Table>

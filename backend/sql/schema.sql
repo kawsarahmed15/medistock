@@ -355,6 +355,21 @@ CREATE TABLE IF NOT EXISTS challan_invoices (
   CONSTRAINT fk_ci_bill FOREIGN KEY (bill_id) REFERENCES bills(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS supplier_payments (
+  id CHAR(36) PRIMARY KEY,
+  user_id CHAR(36) NOT NULL,
+  supplier_name VARCHAR(190) NOT NULL,
+  supplier_phone VARCHAR(50) NULL,
+  purchase_id CHAR(36) NULL,
+  amount DECIMAL(12,2) NOT NULL,
+  payment_method VARCHAR(30) NOT NULL DEFAULT 'cash',
+  notes TEXT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_supplier_payments_user (user_id),
+  INDEX idx_supplier_payments_supplier (user_id, supplier_name),
+  CONSTRAINT fk_supplier_payments_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 
 
 

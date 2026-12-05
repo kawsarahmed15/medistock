@@ -22,6 +22,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { resolveBusinessCategory } from "@/features";
 import {
@@ -270,6 +271,22 @@ function ProductDetails() {
   const openEditBatch = (batch: any) => {
     setEditingBatch(batch);
     setConfirmingBatchChange(false);
+    if (product) {
+      setEditForm({
+        name: product.name || "",
+        category: product.category || "",
+        ...parsePack(product.pack),
+        manufacturer: product.manufacturer ?? "",
+        sku: product.sku ?? "",
+        taxPercent: String(product.tax_percent ?? 0),
+        prescription: !!product.prescription,
+        baseUnit: product.base_unit ?? "Unit",
+        packUnit: product.pack_unit ?? "Pack",
+        conversionFactor: String(product.conversion_factor ?? 1),
+        packPrice: product.pack_price != null ? String(product.pack_price) : "",
+        packCostPrice: product.pack_cost_price != null ? String(product.pack_cost_price) : "",
+      });
+    }
     setBatchForm({
       batchNo: batch.batch_no || "",
       expiryDate: (() => {
@@ -317,13 +334,48 @@ function ProductDetails() {
     setSubmitting(true);
     try {
       if (editingBatch) {
-        // Edit existing batch
+        if (!editForm.name.trim()) {
+          toast.error("Product name is required");
+          setSubmitting(false);
+          return;
+        }
+        let packValue: string | undefined = undefined;
+        if (editForm.stockType === "tab" || editForm.stockType === "cap" || editForm.stockType === "other") {
+          if (editForm.stockPacks) packValue = editForm.stockPacks;
+        } else if (editForm.stockType === "syp") {
+          if (editForm.stockPacks) packValue = `${editForm.stockPacks}ML`;
+        } else if (editForm.stockType === "inj") {
+          if (editForm.stockPacks) packValue = `${editForm.stockPacks}${editForm.stockUnits || "ML"}`;
+        } else if (editForm.stockType === "cream") {
+          if (editForm.stockPacks) packValue = `${editForm.stockPacks} GM`;
+        } else if (editForm.stockType === "drop") {
+          if (editForm.stockPacks) packValue = `${editForm.stockPacks} ML Drop`;
+        }
+
+        const productPayload = {
+          name: editForm.name.trim().toUpperCase(),
+          category: editForm.category.trim().toUpperCase() || "GENERAL",
+          pack: packValue || null,
+          manufacturer: editForm.manufacturer.trim() ? editForm.manufacturer.trim().toUpperCase() : null,
+          taxPercent: Number(editForm.taxPercent) || 0,
+          prescription: editForm.prescription ? 1 : 0,
+          baseUnit: editForm.baseUnit.trim() || "Unit",
+          packUnit: editForm.packUnit.trim() || "Pack",
+          conversionFactor: Number(editForm.conversionFactor) || 1,
+        };
+
+        await apiRequest(`/products/${id}`, {
+          method: "PATCH",
+          body: productPayload,
+          auth: true,
+        });
+
         await apiRequest(`/products/batches/${editingBatch.id}`, {
           method: "PATCH",
           body: payload,
           auth: true,
         });
-        toast.success("Batch updated successfully");
+        toast.success("Product & batch updated successfully");
       } else {
         // Add new batch
         await apiRequest(`/products/${id}/batches`, {
@@ -337,7 +389,7 @@ function ProductDetails() {
       setBatchDialogOpen(false);
       loadData();
     } catch (err: any) {
-      toast.error(err.message || "Failed to save batch details");
+      toast.error(err.message || "Failed to save product details");
     } finally {
       setSubmitting(false);
     }
@@ -697,43 +749,91 @@ function ProductDetails() {
                                     Restored from {invNo} (Deleted Bill)
                                   </span>
                                 ) : invNo.startsWith("INV-") ? (
-                                  <Link
-                                    to="/bills"
-                                    search={{ status: "completed" }}
-                                    className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 font-bold transition-colors shadow-xs"
-                                    title="Click to view sales bill"
-                                  >
-                                    <FileText className="w-3.5 h-3.5" />
-                                    Bill #: {invNo}
-                                  </Link>
+                                  record.bill_id ? (
+                                    <Link
+                                      to="/bills/$id"
+                                      params={{ id: record.bill_id }}
+                                      className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 font-bold transition-colors shadow-xs"
+                                      title="Click to open this sales bill"
+                                    >
+                                      <FileText className="w-3.5 h-3.5" />
+                                      Bill #: {invNo}
+                                    </Link>
+                                  ) : (
+                                    <Link
+                                      to="/bills"
+                                      search={{ status: "completed", q: invNo }}
+                                      className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 font-bold transition-colors shadow-xs"
+                                      title="Click to view sales bill"
+                                    >
+                                      <FileText className="w-3.5 h-3.5" />
+                                      Bill #: {invNo}
+                                    </Link>
+                                  )
                                 ) : invNo.startsWith("SR-") ? (
-                                  <Link
-                                    to="/bills"
-                                    search={{ status: "returns" }}
-                                    className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-800 dark:text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 font-bold transition-colors shadow-xs"
-                                    title="Click to view sale return bill"
-                                  >
-                                    <FileText className="w-3.5 h-3.5" />
-                                    Return Bill #: {invNo}
-                                  </Link>
+                                  record.bill_id ? (
+                                    <Link
+                                      to="/bills/$id"
+                                      params={{ id: record.bill_id }}
+                                      className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-800 dark:text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 font-bold transition-colors shadow-xs"
+                                      title="Click to open this sale return bill"
+                                    >
+                                      <FileText className="w-3.5 h-3.5" />
+                                      Return Bill #: {invNo}
+                                    </Link>
+                                  ) : (
+                                    <Link
+                                      to="/bills"
+                                      search={{ status: "returns", q: invNo }}
+                                      className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-800 dark:text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 font-bold transition-colors shadow-xs"
+                                      title="Click to view sale return bill"
+                                    >
+                                      <FileText className="w-3.5 h-3.5" />
+                                      Return Bill #: {invNo}
+                                    </Link>
+                                  )
                                 ) : invNo.startsWith("PO-") ? (
-                                  <Link
-                                    to="/purchases"
-                                    className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-800 dark:text-blue-300 border border-blue-500/30 hover:bg-blue-500/25 font-bold transition-colors shadow-xs"
-                                    title="Click to view purchase order"
-                                  >
-                                    <FileText className="w-3.5 h-3.5" />
-                                    Purchase Bill #: {invNo}
-                                  </Link>
+                                  record.purchase_id ? (
+                                    <Link
+                                      to="/purchases/$id"
+                                      params={{ id: record.purchase_id }}
+                                      className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-800 dark:text-blue-300 border border-blue-500/30 hover:bg-blue-500/25 font-bold transition-colors shadow-xs"
+                                      title="Click to open this purchase bill"
+                                    >
+                                      <FileText className="w-3.5 h-3.5" />
+                                      Purchase Bill #: {invNo}
+                                    </Link>
+                                  ) : (
+                                    <Link
+                                      to="/purchases"
+                                      className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-800 dark:text-blue-300 border border-blue-500/30 hover:bg-blue-500/25 font-bold transition-colors shadow-xs"
+                                      title="Click to view purchase order"
+                                    >
+                                      <FileText className="w-3.5 h-3.5" />
+                                      Purchase Bill #: {invNo}
+                                    </Link>
+                                  )
                                 ) : invNo.startsWith("PR-") ? (
-                                  <Link
-                                    to="/purchases"
-                                    className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded-md bg-purple-500/15 text-purple-800 dark:text-purple-300 border border-purple-500/30 hover:bg-purple-500/25 font-bold transition-colors shadow-xs"
-                                    title="Click to view purchase return"
-                                  >
-                                    <FileText className="w-3.5 h-3.5" />
-                                    Purchase Return #: {invNo}
-                                  </Link>
+                                  record.purchase_id ? (
+                                    <Link
+                                      to="/purchases/$id"
+                                      params={{ id: record.purchase_id }}
+                                      className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded-md bg-purple-500/15 text-purple-800 dark:text-purple-300 border border-purple-500/30 hover:bg-purple-500/25 font-bold transition-colors shadow-xs"
+                                      title="Click to open this purchase return"
+                                    >
+                                      <FileText className="w-3.5 h-3.5" />
+                                      Purchase Return #: {invNo}
+                                    </Link>
+                                  ) : (
+                                    <Link
+                                      to="/purchases"
+                                      className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded-md bg-purple-500/15 text-purple-800 dark:text-purple-300 border border-purple-500/30 hover:bg-purple-500/25 font-bold transition-colors shadow-xs"
+                                      title="Click to view purchase return"
+                                    >
+                                      <FileText className="w-3.5 h-3.5" />
+                                      Purchase Return #: {invNo}
+                                    </Link>
+                                  )
                                 ) : (
                                   <span className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded-md bg-muted text-foreground border border-border/80 font-bold">
                                     <FileText className="w-3.5 h-3.5 text-muted-foreground" />
@@ -752,8 +852,33 @@ function ProductDetails() {
                           </div>
                           <div className="text-[10px] text-muted-foreground">
                             Balance total stock: <span className="font-semibold text-foreground">{record.balance}</span>
-                            {record.notes && (
-                              <p className="mt-1 text-foreground italic">"{record.notes}"</p>
+                            {record.action === "sale" ? (
+                              <p className="mt-1 text-foreground font-medium">
+                                Customer:{" "}
+                                <span className="font-semibold">
+                                  {record.customer_name ||
+                                    (record.notes?.startsWith("Sale to ")
+                                      ? record.notes.replace(/^Sale to\s+/i, "").replace(/\s*\([^)]*\)\s*$/, "")
+                                      : null) ||
+                                    "Walk-in Customer"}
+                                </span>
+                              </p>
+                            ) : (
+                              <>
+                                {record.customer_name && (
+                                  <p className="mt-1 text-foreground font-medium">
+                                    Customer: <span className="font-semibold">{record.customer_name}</span>
+                                  </p>
+                                )}
+                                {record.supplier_name && (
+                                  <p className="mt-1 text-foreground font-medium">
+                                    Supplier: <span className="font-semibold">{record.supplier_name}</span>
+                                  </p>
+                                )}
+                                {record.notes && (
+                                  <p className="mt-1 text-foreground italic">"{record.notes}"</p>
+                                )}
+                              </>
                             )}
                           </div>
                         </div>
@@ -777,13 +902,13 @@ function ProductDetails() {
           }
         }}
       >
-        <DialogContent className="sm:max-w-md max-w-sm">
+        <DialogContent className={editingBatch ? "sm:max-w-xl max-h-[90vh] overflow-y-auto" : "sm:max-w-md max-w-sm"}>
           <DialogHeader>
             <DialogTitle className="text-base">
               {confirmingBatchChange
                 ? "Confirm Batch Number Change"
                 : editingBatch
-                ? "Edit Selling Price"
+                ? "Product Edit Master"
                 : "Add New Batch"}
             </DialogTitle>
             {confirmingBatchChange && (
@@ -866,6 +991,134 @@ function ProductDetails() {
             </div>
           ) : (
             <form onSubmit={handleBatchSubmit} className="space-y-4">
+              {editingBatch && (
+                <div className="space-y-3 rounded-lg border bg-muted/20 p-3.5">
+                  <div className="text-xs font-semibold text-primary uppercase tracking-wider">
+                    Product Information
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Product Name</Label>
+                    <Input
+                      value={editForm.name}
+                      onChange={(e) => setEditForm({ ...editForm, name: e.target.value.toUpperCase() })}
+                      placeholder="Product Name"
+                      required
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <Label className="text-xs">Category</Label>
+                      <Input
+                        value={editForm.category}
+                        onChange={(e) => setEditForm({ ...editForm, category: e.target.value.toUpperCase() })}
+                        placeholder="e.g. GENERAL"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs">Manufacturer</Label>
+                      <Input
+                        value={editForm.manufacturer}
+                        onChange={(e) => setEditForm({ ...editForm, manufacturer: e.target.value.toUpperCase() })}
+                        placeholder="Manufacturer"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <Label className="text-xs">Stock Type</Label>
+                      <select
+                        className="flex h-9 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                        value={editForm.stockType}
+                        onChange={(e) => {
+                          const type = e.target.value;
+                          setEditForm({
+                            ...editForm,
+                            stockType: type,
+                            stockPacks: "",
+                            stockUnits: type === "inj" ? "ML" : "",
+                          });
+                        }}
+                      >
+                        <option value="other">General / Other</option>
+                        <option value="tab">Tablet (Tab)</option>
+                        <option value="cap">Capsule (Cap)</option>
+                        <option value="syp">Syrup (Syp)</option>
+                        <option value="inj">Injection (Inj)</option>
+                        <option value="cream">Cream</option>
+                        <option value="drop">Drop</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs">
+                        {editForm.stockType === "inj" ? "Pack Measure" : "Packing Unit / Pack"}
+                      </Label>
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          value={editForm.stockPacks}
+                          onChange={(e) => setEditForm({ ...editForm, stockPacks: e.target.value })}
+                          placeholder="e.g. 10X10, 100"
+                        />
+                        {editForm.stockType === "inj" && (
+                          <select
+                            className="flex h-9 w-20 items-center justify-between rounded-md border border-input bg-background px-2 py-1 text-xs shadow-sm"
+                            value={editForm.stockUnits || "ML"}
+                            onChange={(e) => setEditForm({ ...editForm, stockUnits: e.target.value })}
+                          >
+                            <option value="ML">ML</option>
+                            <option value="MG">MG</option>
+                            <option value="GM">GM</option>
+                          </select>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="space-y-1">
+                      <Label className="text-xs">GST %</Label>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={editForm.taxPercent}
+                        onChange={(e) => setEditForm({ ...editForm, taxPercent: e.target.value })}
+                        placeholder="0"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs">Base Unit</Label>
+                      <Input
+                        value={editForm.baseUnit}
+                        onChange={(e) => setEditForm({ ...editForm, baseUnit: e.target.value })}
+                        placeholder="Unit"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs">Conv. Factor</Label>
+                      <Input
+                        type="number"
+                        min="1"
+                        value={editForm.conversionFactor}
+                        onChange={(e) => setEditForm({ ...editForm, conversionFactor: e.target.value })}
+                        placeholder="1"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between rounded-md border bg-background px-3 py-2">
+                    <span className="text-xs font-medium">Prescription Required (Rx)</span>
+                    <Switch
+                      checked={Boolean(editForm.prescription)}
+                      onCheckedChange={(v) => setEditForm({ ...editForm, prescription: v })}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {editingBatch && (
+                <div className="text-xs font-semibold text-primary uppercase tracking-wider">
+                  Batch & Pricing Details
+                </div>
+              )}
+
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
                   <Label className="text-xs">Batch Number</Label>
@@ -896,7 +1149,6 @@ function ProductDetails() {
                   }}
                   placeholder="e.g. 10/28 or 2028-10-31"
                   required
-                  disabled={!!editingBatch}
                 />
               </div>
 
@@ -906,13 +1158,14 @@ function ProductDetails() {
                   value={batchForm.sku}
                   onChange={(e) => setBatchForm({ ...batchForm, sku: e.target.value.toUpperCase() })}
                   placeholder="e.g. 3004"
-                  disabled={!!editingBatch}
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <Label className="text-xs">Purchase Price (PTR)</Label>
+                  <Label className="text-xs">
+                    {editingBatch ? "Purchase Price (Landed incl. GST)" : "Purchase Price (PTR)"}
+                  </Label>
                   <Input
                     type="number"
                     step="0.01"
@@ -920,8 +1173,17 @@ function ProductDetails() {
                     value={batchForm.purchasePrice}
                     onChange={(e) => setBatchForm({ ...batchForm, purchasePrice: e.target.value })}
                     placeholder="₹0.00"
-                    disabled={!!editingBatch}
                   />
+                  {editingBatch && Number(batchForm.purchasePrice) > 0 && (
+                    <span className="text-[10px] text-muted-foreground block">
+                      Base PTR (excl. GST): ₹
+                      {(
+                        Math.round(
+                          (Number(batchForm.purchasePrice) / (1 + (Number(editForm.taxPercent) || 0) / 100)) * 100,
+                        ) / 100
+                      ).toFixed(2)}
+                    </span>
+                  )}
                 </div>
 
                 <div className="space-y-1">
@@ -947,7 +1209,6 @@ function ProductDetails() {
                     value={batchForm.mrp}
                     onChange={(e) => setBatchForm({ ...batchForm, mrp: e.target.value })}
                     placeholder="₹0.00"
-                    disabled={!!editingBatch}
                   />
                 </div>
 
@@ -960,7 +1221,6 @@ function ProductDetails() {
                     onChange={(e) => setBatchForm({ ...batchForm, availableQty: e.target.value })}
                     placeholder="e.g. 100"
                     required
-                    disabled={!!editingBatch}
                   />
                 </div>
               </div>
@@ -970,7 +1230,7 @@ function ProductDetails() {
                   Cancel
                 </Button>
                 <Button type="submit" disabled={submitting}>
-                  Save Batch
+                  {submitting ? "Saving..." : editingBatch ? "Save Changes" : "Save Batch"}
                 </Button>
               </DialogFooter>
             </form>

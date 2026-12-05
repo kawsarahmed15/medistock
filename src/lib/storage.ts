@@ -772,6 +772,57 @@ function rowToPurchase(p: any, items: any[]): Purchase {
   };
 }
 
+export type PurchaseDraft = {
+  id: string;
+  name: string;
+  supplierName: string;
+  supplierPhone?: string;
+  supplierInvoice?: string;
+  supplierGst?: string;
+  supplierDl?: string;
+  supplierAddress?: string;
+  supplierEmail?: string;
+  invoiceDate?: string;
+  purchaseDate?: string;
+  paymentMode?: "cash" | "online" | "credit" | "bank_transfer";
+  creditDays?: number;
+  dueDate?: string;
+  transportName?: string;
+  lrNumber?: string;
+  remarks?: string;
+  discount?: number;
+  subtotal?: number;
+  tax?: number;
+  total: number;
+  lines: any[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type SupplierCredit = {
+  name: string;
+  phone: string;
+  totalPurchases: number;
+  totalAmount: number;
+  totalCredit: number;
+  totalPaid: number;
+  balance: number;
+  lastPurchaseDate: string;
+  lastInvoiceNumber: string;
+};
+
+export type SupplierCreditHistoryItem = {
+  id: string;
+  type: "purchase" | "return" | "payment";
+  number?: string;
+  supplier_invoice?: string | null;
+  amount: number;
+  method?: string;
+  is_advance?: boolean;
+  notes?: string | null;
+  created_at: string;
+};
+
 export const purchasesStore = {
   async list(): Promise<Purchase[]> {
     const data = await apiRequest<any[]>("/purchases", { auth: true });
@@ -781,7 +832,12 @@ export const purchasesStore = {
     const data = await apiRequest<any>(`/purchases/${id}`, { auth: true });
     return rowToPurchase(data, data.items || []);
   },
-  async add(purchase: Omit<Purchase, "id" | "number" | "createdAt" | "items"> & { items: Omit<PurchaseItem, "id" | "purchaseId">[] }): Promise<Purchase> {
+  async add(
+    purchase: Omit<Purchase, "id" | "number" | "createdAt" | "items"> & {
+      items: (Omit<PurchaseItem, "id" | "purchaseId" | "productId"> & { productId?: string })[];
+      draftId?: string;
+    },
+  ): Promise<Purchase> {
     const data = await apiRequest<any>("/purchases", {
       method: "POST",
       body: purchase,
@@ -794,7 +850,59 @@ export const purchasesStore = {
       method: "DELETE",
       auth: true,
     });
-  }
+  },
+  async settle(
+    id: string,
+    payload: { paymentMethod?: string; amountPaid?: number },
+  ): Promise<void> {
+    await apiRequest(`/purchases/${id}/settle`, {
+      method: "PATCH",
+      body: payload,
+      auth: true,
+    });
+  },
+  async listDrafts(): Promise<PurchaseDraft[]> {
+    return apiRequest<PurchaseDraft[]>("/purchases/drafts", { auth: true });
+  },
+  async saveDraft(draft: Partial<PurchaseDraft> & { lines: any[] }): Promise<{ success: boolean; draft: PurchaseDraft }> {
+    return apiRequest<{ success: boolean; draft: PurchaseDraft }>("/purchases/drafts", {
+      method: "POST",
+      body: draft,
+      auth: true,
+    });
+  },
+  async deleteDraft(id: string): Promise<void> {
+    await apiRequest(`/purchases/drafts/${id}`, {
+      method: "DELETE",
+      auth: true,
+    });
+  },
+  async getSupplierCredits(): Promise<SupplierCredit[]> {
+    return apiRequest<SupplierCredit[]>("/purchases/suppliers/credit", { auth: true });
+  },
+  async paySupplier(payload: {
+    supplierName: string;
+    supplierPhone?: string;
+    purchaseId?: string;
+    amount: number;
+    method: "cash" | "online" | "bank_transfer";
+    notes?: string;
+  }): Promise<{ success: boolean; id: string }> {
+    return apiRequest<{ success: boolean; id: string }>("/purchases/suppliers/pay", {
+      method: "POST",
+      body: payload,
+      auth: true,
+    });
+  },
+  async getSupplierCreditHistory(name: string, phone?: string): Promise<SupplierCreditHistoryItem[]> {
+    const params = new URLSearchParams();
+    if (name) params.set("name", name);
+    if (phone) params.set("phone", phone);
+    return apiRequest<SupplierCreditHistoryItem[]>(
+      `/purchases/suppliers/credit-history?${params.toString()}`,
+      { auth: true },
+    );
+  },
 };
 
 export interface Employee {

@@ -180,7 +180,7 @@ router.get("/drafts", async (req, res, next) => {
     const [rows] = await pool.query(
       `SELECT id, name, customer_name, customer_phone, total, created_by_name, data, created_at, updated_at
        FROM draft_bills
-       WHERE user_id = ?
+       WHERE user_id = ? AND (draft_type IS NULL OR draft_type = 'sale')
        ORDER BY updated_at DESC`,
       [req.auth.userId]
     );
@@ -229,13 +229,14 @@ router.post("/drafts", async (req, res, next) => {
 
     await withTransaction(async (conn) => {
       await conn.query(
-        `INSERT INTO draft_bills (id, user_id, name, customer_name, customer_phone, total, created_by_name, data, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())
+        `INSERT INTO draft_bills (id, user_id, name, customer_name, customer_phone, total, draft_type, created_by_name, data, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'sale', ?, ?, NOW())
          ON DUPLICATE KEY UPDATE
            name = VALUES(name),
            customer_name = VALUES(customer_name),
            customer_phone = VALUES(customer_phone),
            total = VALUES(total),
+           draft_type = 'sale',
            created_by_name = VALUES(created_by_name),
            data = VALUES(data),
            updated_at = NOW()`,
@@ -267,8 +268,17 @@ router.delete("/drafts/:id", async (req, res, next) => {
 router.delete("/drafts", async (req, res, next) => {
   try {
     await withTransaction(async (conn) => {
-      await conn.query(`DELETE FROM draft_bill_items WHERE user_id = ?`, [req.auth.userId]);
-      await conn.query(`DELETE FROM draft_bills WHERE user_id = ?`, [req.auth.userId]);
+      await conn.query(
+        `DELETE FROM draft_bill_items
+         WHERE user_id = ? AND draft_id IN (
+           SELECT id FROM draft_bills WHERE user_id = ? AND (draft_type IS NULL OR draft_type = 'sale')
+         )`,
+        [req.auth.userId, req.auth.userId]
+      );
+      await conn.query(
+        `DELETE FROM draft_bills WHERE user_id = ? AND (draft_type IS NULL OR draft_type = 'sale')`,
+        [req.auth.userId]
+      );
     });
     res.json({ success: true });
   } catch (error) {
@@ -430,7 +440,7 @@ async function attachReturnsToBills(connOrPool, userId, bills) {
   }
 }
 
-async function applyStockDeduction(conn, userId, items, invoiceNo, actorName) {
+async function applyStockDeduction(conn, userId, items, invoiceNo, customerName) {
   if (!items || items.length === 0) return;
 
   // Idempotency check: prevent duplicate stock deduction for the same invoice
@@ -555,7 +565,7 @@ async function applyStockDeduction(conn, userId, items, invoiceNo, actorName) {
               targetProductId,
               totalItemQty,
               nextStock,
-              `Sale via ${invoiceNo} by ${actorName || "Admin"}`,
+              `Sale to ${customerName || "Walk-in Customer"} (${invoiceNo})`,
               invoiceNo
             ]
           );
@@ -1012,7 +1022,7 @@ router.post("/", async (req, res, next) => {
         if (isReturn) {
           await applyReturnStock(conn, req.auth.userId, items, invoiceNo);
         } else {
-          await applyStockDeduction(conn, req.auth.userId, items, invoiceNo, req.auth.name || "Admin");
+          await applyStockDeduction(conn, req.auth.userId, items, invoiceNo, cName || "Walk-in Customer");
         }
       }
 
@@ -1065,7 +1075,7 @@ router.post("/:id/approve", requireAdminOnly, async (req, res, next) => {
 
     await withTransaction(async (conn) => {
       const [rows] = await conn.query(
-        `SELECT id, number, status FROM bills WHERE id = ? AND user_id = ? LIMIT 1 FOR UPDATE`,
+        `SELECT id, number, status, customer_name FROM bills WHERE id = ? AND user_id = ? LIMIT 1 FOR UPDATE`,
         [billId, req.auth.userId]
       );
       const bill = rows[0];
@@ -1085,7 +1095,7 @@ router.post("/:id/approve", requireAdminOnly, async (req, res, next) => {
       if (isReturn) {
         await applyReturnStock(conn, req.auth.userId, items, bill.number);
       } else {
-        await applyStockDeduction(conn, req.auth.userId, items, bill.number, req.auth.name || "Admin");
+        await applyStockDeduction(conn, req.auth.userId, items, bill.number, bill.customer_name || "Walk-in Customer");
       }
 
       await conn.query(

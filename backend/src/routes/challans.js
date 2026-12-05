@@ -1069,7 +1069,7 @@ router.post("/:id/generate-bill", async (req, res, next) => {
                 productId,
                 totalBillQty,
                 nextStock,
-                `Sale via ${invoiceNumber} from Challan ${challan.challan_number} by ${actorName}`,
+                `Sale to ${challan.customer_name || "Walk-in Customer"} (${invoiceNumber}, Challan ${challan.challan_number})`,
                 invoiceNumber,
               ]
             );

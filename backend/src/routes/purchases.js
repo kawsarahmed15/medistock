@@ -7,6 +7,48 @@ const router = Router();
 router.use(requireAuth);
 router.use(requireAdminOnly);
 
+let supplierTablesEnsured = null;
+async function ensureSupplierPaymentsTable() {
+  if (!supplierTablesEnsured) {
+    supplierTablesEnsured = pool
+      .query(`
+        CREATE TABLE IF NOT EXISTS supplier_payments (
+          id CHAR(36) PRIMARY KEY,
+          user_id CHAR(36) NOT NULL,
+          supplier_name VARCHAR(190) NOT NULL,
+          supplier_phone VARCHAR(50) NULL,
+          purchase_id CHAR(36) NULL,
+          amount DECIMAL(12,2) NOT NULL,
+          payment_method VARCHAR(30) NOT NULL DEFAULT 'cash',
+          notes TEXT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          INDEX idx_supplier_payments_user (user_id),
+          INDEX idx_supplier_payments_supplier (user_id, supplier_name),
+          CONSTRAINT fk_supplier_payments_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+      `)
+      .catch((err) => {
+        supplierTablesEnsured = null;
+        throw err;
+      });
+  }
+  return supplierTablesEnsured;
+}
+
+function normalizePhone10(raw) {
+  return String(raw || "").replace(/\D/g, "").slice(-10);
+}
+
+function supplierMatches(aName, aPhone, bName, bPhone) {
+  const nA = String(aName || "").trim().toLowerCase();
+  const nB = String(bName || "").trim().toLowerCase();
+  const pA = normalizePhone10(aPhone);
+  const pB = normalizePhone10(bPhone);
+  if (nA && nB && nA === nB) return true;
+  if (pA.length === 10 && pB.length === 10 && pA === pB) return true;
+  return false;
+}
+
 router.get("/", async (req, res, next) => {
   try {
     const [purchases] = await pool.query(
@@ -51,6 +93,336 @@ router.get("/", async (req, res, next) => {
     await attachReturnsToPurchases(pool, req.auth.userId, data);
 
     res.json(data);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ─── Purchase Drafts (Pending Bills) ─────────────────────────────────────────
+
+router.get("/drafts", async (req, res, next) => {
+  try {
+    const [rows] = await pool.query(
+      `SELECT id, name, customer_name, customer_phone, total, created_by_name, data, created_at, updated_at
+       FROM draft_bills
+       WHERE user_id = ? AND draft_type = 'purchase'
+       ORDER BY updated_at DESC`,
+      [req.auth.userId],
+    );
+
+    const drafts = rows.map((r) => {
+      let parsed = {};
+      try {
+        parsed = typeof r.data === "string" ? JSON.parse(r.data) : (r.data || {});
+      } catch {
+        parsed = {};
+      }
+      return {
+        ...parsed,
+        id: r.id,
+        name: r.name || parsed.name || "Draft Purchase",
+        supplierName: r.customer_name || parsed.supplierName || "",
+        supplierPhone: r.customer_phone || parsed.supplierPhone || "",
+        total: Number(r.total ?? parsed.total ?? 0),
+        createdByName: r.created_by_name || parsed.createdByName || null,
+        createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+        updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : new Date().toISOString(),
+      };
+    });
+
+    res.json(drafts);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/drafts", async (req, res, next) => {
+  try {
+    const draft = req.body;
+    if (!draft || typeof draft !== "object") {
+      throw buildApiError(400, "Draft body is required");
+    }
+
+    const id = String(draft.id || "").trim() || `pdraft_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const supplierName = draft.supplierName ? String(draft.supplierName).trim() : null;
+    const supplierPhone = draft.supplierPhone ? String(draft.supplierPhone).trim() : null;
+    const name = String(draft.name || draft.supplierInvoice || supplierName || "Draft Purchase").trim();
+    const total = Number(draft.total) || 0;
+    const createdByName = req.auth.isEmployee ? req.auth.employeeName : req.auth.name;
+    const cleanDraft = {
+      ...draft,
+      id,
+      name,
+      supplierName: supplierName || "",
+      supplierPhone: supplierPhone || "",
+      total,
+    };
+    const dataStr = JSON.stringify(cleanDraft);
+
+    await pool.query(
+      `INSERT INTO draft_bills (id, user_id, name, customer_name, customer_phone, total, draft_type, created_by_name, data, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'purchase', ?, ?, NOW())
+       ON DUPLICATE KEY UPDATE
+         name = VALUES(name),
+         customer_name = VALUES(customer_name),
+         customer_phone = VALUES(customer_phone),
+         total = VALUES(total),
+         draft_type = 'purchase',
+         created_by_name = VALUES(created_by_name),
+         data = VALUES(data),
+         updated_at = NOW()`,
+      [id, req.auth.userId, name, supplierName, supplierPhone, total, createdByName, dataStr],
+    );
+
+    res.status(200).json({ success: true, draft: cleanDraft });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.delete("/drafts/:id", async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    await pool.query(
+      `DELETE FROM draft_bills WHERE user_id = ? AND id = ? AND draft_type = 'purchase'`,
+      [req.auth.userId, id],
+    );
+    res.json({ success: true, id });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ─── Supplier Credit & Settlement ─────────────────────────────────────────────
+
+router.get("/suppliers/credit", async (req, res, next) => {
+  try {
+    await ensureSupplierPaymentsTable();
+
+    const [purchases] = await pool.query(
+      `SELECT id, number, supplier_name, supplier_phone, supplier_invoice, notes, payment_status, payment_method, amount_paid, subtotal, tax, discount, total, created_at
+       FROM purchases
+       WHERE user_id = ?
+       ORDER BY created_at DESC`,
+      [req.auth.userId],
+    );
+
+    const regularPurchases = purchases.filter((p) => !String(p.number || "").startsWith("PR-"));
+    if (regularPurchases.length > 0) {
+      regularPurchases.forEach((p) => {
+        p.items = [];
+      });
+      await attachReturnsToPurchases(pool, req.auth.userId, regularPurchases);
+    }
+
+    const [payments] = await pool.query(
+      `SELECT id, supplier_name, supplier_phone, purchase_id, amount, payment_method, notes, created_at
+       FROM supplier_payments
+       WHERE user_id = ?
+       ORDER BY created_at DESC`,
+      [req.auth.userId],
+    );
+
+    const suppliers = [];
+    const findSupplier = (name, phone) =>
+      suppliers.find((s) => supplierMatches(s.name, s.phone, name, phone));
+
+    for (const p of regularPurchases) {
+      const name = String(p.supplier_name || "").trim() || "Unknown Supplier";
+      const phone = String(p.supplier_phone || "").trim();
+      const rowTotal = Number(p.total || 0);
+      const isCredit = p.payment_method === "credit";
+      const advance = isCredit ? Number(p.amount_paid || 0) : 0;
+
+      let cur = findSupplier(name, phone);
+      if (!cur) {
+        cur = {
+          name,
+          phone: phone || "",
+          totalPurchases: 0,
+          totalAmount: 0,
+          totalCredit: 0,
+          totalPaid: 0,
+          balance: 0,
+          lastPurchaseDate: p.created_at,
+          lastInvoiceNumber: p.supplier_invoice || p.number,
+        };
+        suppliers.push(cur);
+      }
+
+      cur.totalPurchases += 1;
+      cur.totalAmount = Number((cur.totalAmount + rowTotal).toFixed(2));
+      if (isCredit) {
+        cur.totalCredit = Number((cur.totalCredit + rowTotal).toFixed(2));
+        cur.totalPaid = Number((cur.totalPaid + advance).toFixed(2));
+      }
+      if (!cur.phone && phone) cur.phone = phone;
+      if (new Date(p.created_at) > new Date(cur.lastPurchaseDate)) {
+        cur.lastPurchaseDate = p.created_at;
+        cur.lastInvoiceNumber = p.supplier_invoice || p.number;
+      }
+    }
+
+    for (const sp of payments) {
+      const name = String(sp.supplier_name || "").trim();
+      const phone = String(sp.supplier_phone || "").trim();
+      if (!name && !phone) continue;
+      let cur = findSupplier(name, phone);
+      if (!cur) {
+        cur = {
+          name: name || "Unknown Supplier",
+          phone,
+          totalPurchases: 0,
+          totalAmount: 0,
+          totalCredit: 0,
+          totalPaid: 0,
+          balance: 0,
+          lastPurchaseDate: sp.created_at,
+          lastInvoiceNumber: "",
+        };
+        suppliers.push(cur);
+      }
+      cur.totalPaid = Number((cur.totalPaid + Number(sp.amount || 0)).toFixed(2));
+    }
+
+    for (const s of suppliers) {
+      s.totalAmount = Number(s.totalAmount.toFixed(2));
+      s.totalCredit = Number(s.totalCredit.toFixed(2));
+      s.totalPaid = Number(s.totalPaid.toFixed(2));
+      s.balance = Number((s.totalCredit - s.totalPaid).toFixed(2));
+    }
+
+    suppliers.sort((a, b) => b.balance - a.balance || b.totalAmount - a.totalAmount);
+    res.json(suppliers);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/suppliers/pay", async (req, res, next) => {
+  try {
+    await ensureSupplierPaymentsTable();
+    const { supplierName, supplierPhone, purchaseId, amount, method, notes } = req.body || {};
+    const amt = Number(amount);
+    if (!amt || !Number.isFinite(amt) || amt <= 0) {
+      throw buildApiError(400, "Enter a valid settlement amount");
+    }
+    const cleanName = String(supplierName || "").trim();
+    const cleanPhone = String(supplierPhone || "").trim();
+    if (!cleanName && !cleanPhone) {
+      throw buildApiError(400, "Supplier name or phone is required");
+    }
+
+    const id = generateId();
+    const payMethod = ["cash", "online", "bank_transfer"].includes(method) ? method : "cash";
+    await pool.query(
+      `INSERT INTO supplier_payments (id, user_id, supplier_name, supplier_phone, purchase_id, amount, payment_method, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, req.auth.userId, cleanName || "Unknown Supplier", cleanPhone || null, purchaseId || null, amt, payMethod, notes || null],
+    );
+
+    res.status(201).json({ success: true, id });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get("/suppliers/credit-history", async (req, res, next) => {
+  try {
+    await ensureSupplierPaymentsTable();
+    const supplierName = String(req.query.name || "").trim();
+    const supplierPhone = String(req.query.phone || "").trim();
+    if (!supplierName && !supplierPhone) {
+      return res.json([]);
+    }
+
+    const [allPurchases] = await pool.query(
+      `SELECT id, number, supplier_name, supplier_phone, supplier_invoice, notes, payment_method, amount_paid, total, created_at
+       FROM purchases
+       WHERE user_id = ?
+       ORDER BY created_at DESC`,
+      [req.auth.userId],
+    );
+
+    const matchingCreditBills = allPurchases.filter(
+      (p) =>
+        p.number &&
+        !String(p.number).startsWith("PR-") &&
+        p.payment_method === "credit" &&
+        supplierMatches(p.supplier_name, p.supplier_phone, supplierName, supplierPhone),
+    );
+
+    if (matchingCreditBills.length > 0) {
+      matchingCreditBills.forEach((p) => {
+        p.items = [];
+      });
+      await attachReturnsToPurchases(pool, req.auth.userId, matchingCreditBills);
+    }
+
+    const [allPayments] = await pool.query(
+      `SELECT id, supplier_name, supplier_phone, amount, payment_method, notes, created_at
+       FROM supplier_payments
+       WHERE user_id = ?
+       ORDER BY created_at DESC`,
+      [req.auth.userId],
+    );
+
+    const matchingPayments = allPayments.filter((sp) =>
+      supplierMatches(sp.supplier_name, sp.supplier_phone, supplierName, supplierPhone),
+    );
+
+    const history = [];
+
+    for (const b of matchingCreditBills) {
+      history.push({
+        id: b.id,
+        type: "purchase",
+        number: b.number,
+        supplier_invoice: b.supplier_invoice || null,
+        amount: Number(b.original_total ?? b.total ?? 0),
+        created_at: b.created_at,
+      });
+
+      if (b.returns && b.returns.length > 0) {
+        for (const r of b.returns) {
+          history.push({
+            id: r.id,
+            type: "return",
+            number: r.number,
+            supplier_invoice: b.number,
+            amount: Number(r.total || 0),
+            created_at: r.created_at || b.created_at,
+          });
+        }
+      }
+
+      if (Number(b.amount_paid || 0) > 0) {
+        history.push({
+          id: `${b.id}-adv`,
+          type: "payment",
+          is_advance: true,
+          method: b.payment_method || "cash",
+          number: b.number,
+          amount: Number(b.amount_paid),
+          created_at: b.created_at,
+        });
+      }
+    }
+
+    for (const p of matchingPayments) {
+      history.push({
+        id: p.id,
+        type: "payment",
+        is_advance: false,
+        method: p.payment_method || "cash",
+        notes: p.notes || null,
+        amount: Number(p.amount || 0),
+        created_at: p.created_at,
+      });
+    }
+
+    history.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    res.json(history);
   } catch (error) {
     next(error);
   }
@@ -203,6 +575,13 @@ router.post("/", async (req, res, next) => {
     const items = Array.isArray(body.items) ? body.items : [];
     const isReturn = !!body.isReturn || (body.number && String(body.number).startsWith("PR-"));
     const created = await withTransaction(async (conn) => {
+      if (body.draftId) {
+        await conn.query(
+          `DELETE FROM draft_bills WHERE id = ? AND user_id = ? AND draft_type = 'purchase'`,
+          [body.draftId, req.auth.userId],
+        );
+      }
+
       const prefix = isReturn ? "PR" : "PO";
       const [maxRows] = await conn.query(
         `SELECT MAX(CAST(SUBSTRING_INDEX(number, '-', -1) AS UNSIGNED)) AS maxNo
@@ -421,6 +800,40 @@ router.post("/", async (req, res, next) => {
       [req.auth.userId, created.id],
     );
     res.status(201).json({ ...rows[0], items: [] });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.patch("/:id/settle", async (req, res, next) => {
+  try {
+    const { paymentMethod, amountPaid } = req.body || {};
+    const [existing] = await pool.query(
+      `SELECT id, total, payment_method, amount_paid FROM purchases WHERE id = ? AND user_id = ? LIMIT 1`,
+      [req.params.id, req.auth.userId],
+    );
+    if (existing.length === 0) {
+      throw buildApiError(404, "Purchase not found");
+    }
+    const row = existing[0];
+    const method = ["cash", "online", "bank_transfer", "credit"].includes(paymentMethod)
+      ? paymentMethod
+      : row.payment_method || "cash";
+    const paidVal =
+      amountPaid != null
+        ? Number(amountPaid)
+        : method === "credit"
+          ? Number(row.amount_paid || 0)
+          : Number(row.total || 0);
+
+    await pool.query(
+      `UPDATE purchases
+       SET payment_status = 'paid', payment_method = ?, amount_paid = ?
+       WHERE id = ? AND user_id = ?`,
+      [method, paidVal, req.params.id, req.auth.userId],
+    );
+
+    res.json({ success: true });
   } catch (error) {
     next(error);
   }

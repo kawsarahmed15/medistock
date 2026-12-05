@@ -564,7 +564,7 @@ function DashboardPage() {
             <div className="py-2 space-y-2 flex-1 overflow-y-auto no-scrollbar">
               {lowStock.length > 0 && (
                 <div
-                  onClick={() => navigate({ to: "/inventory" })}
+                  onClick={() => navigate({ to: "/inventory", search: { filter: "low" } })}
                   className="p-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/15 transition-smooth cursor-pointer flex items-center justify-between text-amber-900 dark:text-amber-200"
                 >
                   <div className="flex items-center gap-2.5">
@@ -586,7 +586,7 @@ function DashboardPage() {
 
               {expiringSoon.length > 0 && (
                 <div
-                  onClick={() => navigate({ to: "/inventory" })}
+                  onClick={() => navigate({ to: "/inventory", search: { filter: "expiring" } })}
                   className="p-2.5 rounded-xl border border-orange-500/30 bg-orange-500/10 hover:bg-orange-500/15 transition-smooth cursor-pointer flex items-center justify-between text-orange-900 dark:text-orange-200"
                 >
                   <div className="flex items-center gap-2.5">

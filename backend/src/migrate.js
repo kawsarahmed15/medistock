@@ -226,8 +226,8 @@ async function runMigration() {
       // Repair any existing negative stock
       await connection.query("UPDATE product_batches SET available_qty = 0.00 WHERE available_qty < 0;");
 
-      // Backfill draft_bill_items for existing draft_bills if needed
-      const [existingDrafts] = await connection.query("SELECT id, user_id, data FROM draft_bills");
+      // Backfill draft_bill_items for existing sale draft_bills if needed
+      const [existingDrafts] = await connection.query("SELECT id, user_id, data FROM draft_bills WHERE draft_type IS NULL OR draft_type = 'sale'");
       for (const d of existingDrafts) {
         const [cnt] = await connection.query("SELECT COUNT(*) AS c FROM draft_bill_items WHERE draft_id = ?", [d.id]);
         if (cnt[0]?.c === 0 && d.data) {
@@ -372,6 +372,27 @@ async function runMigration() {
       await runSaleChallanMigration(connection);
     } catch (e) {
       console.warn("Sale challan migration check skipped:", e.message);
+    }
+
+    try {
+      await connection.query(`
+        CREATE TABLE IF NOT EXISTS supplier_payments (
+          id CHAR(36) PRIMARY KEY,
+          user_id CHAR(36) NOT NULL,
+          supplier_name VARCHAR(190) NOT NULL,
+          supplier_phone VARCHAR(50) NULL,
+          purchase_id CHAR(36) NULL,
+          amount DECIMAL(12,2) NOT NULL,
+          payment_method VARCHAR(30) NOT NULL DEFAULT 'cash',
+          notes TEXT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          INDEX idx_supplier_payments_user (user_id),
+          INDEX idx_supplier_payments_supplier (user_id, supplier_name),
+          CONSTRAINT fk_supplier_payments_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+      `);
+    } catch (e) {
+      console.warn("supplier_payments migration check skipped:", e.message);
     }
 
     console.log("MySQL migration completed successfully.");

@@ -144,6 +144,7 @@ function AddPurchasePage() {
   const searchParams = (useSearch({ strict: false }) || {}) as any;
   const duplicateFrom = searchParams.duplicateFrom;
   const editFrom = searchParams.editFrom;
+  const draftId = searchParams.draftId;
 
   const [lines, setLines] = useState<PurchaseLine[]>([
     { productId: "", name: "", qty: 1, freeQty: 0, costPrice: 0, taxPercent: isRetailer ? 5 : 0, batch: "", expiry: "", mrp: 0, pack: "", conversionFactor: 10, genericName: "", barcode: "", hsn: "", saleRate: 0, ptr: 0 }
@@ -266,9 +267,9 @@ function AddPurchasePage() {
 
   const isLoadedRef = useRef(false);
 
-  // Load draft on mount (only when not editing/duplicating)
+  // Load draft on mount (only when not editing/duplicating/loading server draft)
   useEffect(() => {
-    if (!editFrom && !duplicateFrom) {
+    if (!editFrom && !duplicateFrom && !draftId) {
       try {
         const navigationEntries = performance.getEntriesByType("navigation");
         const navTiming = navigationEntries[0] as PerformanceNavigationTiming | undefined;
@@ -292,7 +293,7 @@ function AddPurchasePage() {
       }
     }
     isLoadedRef.current = true;
-  }, [editFrom, duplicateFrom]);
+  }, [editFrom, duplicateFrom, draftId]);
 
   const handleContinueDraft = () => {
     if (tempDraftData) {
@@ -328,7 +329,7 @@ function AddPurchasePage() {
   // Save draft to localStorage when anything changes, but only if loaded
   useEffect(() => {
     if (!isLoadedRef.current) return;
-    if (!editFrom && !duplicateFrom) {
+    if (!editFrom && !duplicateFrom && !draftId) {
       if (isBillRunning) {
         const draft = {
           lines,
@@ -678,6 +679,41 @@ function AddPurchasePage() {
     purchasesStore.list().then(setPastPurchases).catch(console.error);
   }, []);
 
+  // Handle loading saved server draft (?draftId=...)
+  useEffect(() => {
+    if (!draftId) return;
+    purchasesStore
+      .listDrafts()
+      .then((drafts) => {
+        const d = drafts.find((item) => item.id === draftId);
+        if (!d) {
+          toast.error("Draft purchase bill not found");
+          return;
+        }
+        if (d.lines && Array.isArray(d.lines) && d.lines.length > 0) setLines(d.lines);
+        if (d.supplierName) setSupplierName(d.supplierName);
+        if (d.supplierPhone) setSupplierPhone(d.supplierPhone);
+        if (d.supplierInvoice) setSupplierInvoice(d.supplierInvoice);
+        if (d.supplierGst) setSupplierGst(d.supplierGst);
+        if (d.supplierDl) setSupplierDl(d.supplierDl);
+        if (d.supplierAddress) setSupplierAddress(d.supplierAddress);
+        if (d.supplierEmail) setSupplierEmail(d.supplierEmail);
+        if (d.invoiceDate) setInvoiceDate(d.invoiceDate);
+        if (d.purchaseDate) setPurchaseDate(d.purchaseDate);
+        if (d.paymentMode) setPaymentMode(d.paymentMode);
+        if (d.creditDays != null) setCreditDays(d.creditDays);
+        if (d.dueDate) setDueDate(d.dueDate);
+        if (d.transportName) setTransportName(d.transportName);
+        if (d.lrNumber) setLrNumber(d.lrNumber);
+        if (d.remarks) setRemarks(d.remarks);
+        if (d.discount != null) setDiscount(d.discount);
+      })
+      .catch((err) => {
+        console.error(err);
+        toast.error("Failed to load draft bill");
+      });
+  }, [draftId]);
+
   // Handle Edit/Duplicate loading
   useEffect(() => {
     const idToLoad = editFrom || duplicateFrom;
@@ -982,11 +1018,12 @@ function AddPurchasePage() {
       });
 
       const bodyData = {
+        draftId: draftId || undefined,
         supplierName,
         supplierPhone,
         supplierInvoice,
         notes: metaNotes,
-        paymentStatus: paymentMode === "credit" ? "unpaid" : "paid",
+        paymentStatus: "paid" as const,
         paymentMethod: paymentMode,
         amountPaid: paymentMode === "credit" ? 0 : calculations.grandTotal,
         subtotal: calculations.subtotal,
@@ -1002,6 +1039,48 @@ function AddPurchasePage() {
       navigate({ to: "/purchases" });
     } catch (err: any) {
       toast.error("Error: " + err.message);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleSaveAsDraft = async () => {
+    if (!supplierName.trim() && !supplierInvoice.trim() && !lines.some((l) => l.name.trim() !== "")) {
+      toast.error("Enter supplier or at least one item before saving a draft.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      await purchasesStore.saveDraft({
+        id: draftId || undefined,
+        name: supplierInvoice.trim() || supplierName.trim() || "Draft Purchase",
+        supplierName: supplierName.trim(),
+        supplierPhone: supplierPhone.trim(),
+        supplierInvoice: supplierInvoice.trim(),
+        supplierGst,
+        supplierDl,
+        supplierAddress,
+        supplierEmail,
+        invoiceDate,
+        purchaseDate,
+        paymentMode,
+        creditDays,
+        dueDate,
+        transportName,
+        lrNumber,
+        remarks,
+        discount,
+        subtotal: calculations.subtotal,
+        tax: calculations.tax,
+        total: calculations.grandTotal,
+        lines,
+      });
+      localStorage.removeItem("medistock_draft_purchase");
+      toast.success("Draft purchase saved to Pending Bills.");
+      navigate({ to: "/purchases" });
+    } catch (err: any) {
+      toast.error("Failed to save draft: " + err.message);
     } finally {
       setIsSubmitting(false);
     }
@@ -1795,9 +1874,18 @@ function AddPurchasePage() {
                 <span className="text-primary font-mono">{formatMoney(calculations.grandTotal)}</span>
               </div>
 
-              <div className="pt-4 flex gap-2">
+              <div className="pt-4 flex flex-wrap gap-2">
                 <Button type="submit" className="flex-1 shadow-soft bg-primary text-white font-medium hover:bg-primary/95" disabled={isSubmitting}>
                   <Save className="h-4 w-4 mr-1.5" /> {isSubmitting ? "Processing..." : "Save (Ctrl+S)"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleSaveAsDraft}
+                  disabled={isSubmitting}
+                  className="border-amber-300 bg-amber-50/60 text-amber-800 hover:bg-amber-100"
+                >
+                  <FileText className="h-4 w-4 mr-1.5" /> Save Draft
                 </Button>
                 <Button type="button" variant="outline" asChild>
                   <Link to="/purchases">Cancel</Link>

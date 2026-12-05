@@ -77,6 +77,8 @@ export const Route = createFileRoute("/_app/bills/")({
   component: BillsPage,
 });
 
+const LAST_FOCUSED_BILL_KEY = "medistock_bills_last_focused_id";
+
 function formatMoney(n: number) {
   return new Intl.NumberFormat(undefined, { style: "currency", currency: "INR" }).format(n);
 }
@@ -98,6 +100,19 @@ function BillsPage() {
   const [focusedIdx, setFocusedIdx] = useState(0);
   const rowRefs = useRef<Array<HTMLTableRowElement | null>>([]);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const restoredFocusRef = useRef(false);
+
+  const openBillDetails = (b: Bill, idx?: number) => {
+    try {
+      sessionStorage.setItem(LAST_FOCUSED_BILL_KEY, b.id);
+    } catch {
+      // ignore storage errors
+    }
+    if (typeof idx === "number") {
+      setFocusedIdx(idx);
+    }
+    routerNavigate({ to: "/bills/$id", params: { id: b.id } });
+  };
 
   // Sale Return Dialog State
   const [isReturnDialogOpen, setIsReturnDialogOpen] = useState(false);
@@ -476,10 +491,30 @@ function BillsPage() {
     }
   };
 
-  // Keyboard navigation
+  // Restore last focused bill when returning (e.g. via Esc) & keep focusedIdx in bounds
   useEffect(() => {
+    if (filtered.length === 0) return;
+    if (!restoredFocusRef.current) {
+      restoredFocusRef.current = true;
+      try {
+        const savedId = sessionStorage.getItem(LAST_FOCUSED_BILL_KEY);
+        if (savedId) {
+          const targetIdx = filtered.findIndex((b) => b.id === savedId);
+          if (targetIdx >= 0) {
+            setFocusedIdx(targetIdx);
+            requestAnimationFrame(() => {
+              rowRefs.current[targetIdx]?.scrollIntoView({ block: "nearest" });
+              rowRefs.current[targetIdx]?.focus();
+            });
+            return;
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
     if (focusedIdx >= filtered.length) setFocusedIdx(0);
-  }, [filtered.length, focusedIdx]);
+  }, [filtered, focusedIdx]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -515,7 +550,7 @@ function BillsPage() {
         const b = filtered[focusedIdx];
         if (b) {
           e.preventDefault();
-          routerNavigate({ to: "/bills/$id", params: { id: b.id } });
+          openBillDetails(b, focusedIdx);
         }
       } else if (!isSearchBox && (e.key === "d" || e.key === "D")) {
         const b = filtered[focusedIdx];
@@ -789,10 +824,7 @@ function BillsPage() {
                           ? "bg-amber-50/40 border-amber-200 border-l-amber-500 hover:border-primary/30"
                           : "hover:border-primary/30 border-l-transparent"
                 )}
-                onClick={() => {
-                  setFocusedIdx(idx);
-                  routerNavigate({ to: "/bills/$id", params: { id: b.id } });
-                }}
+                onClick={() => openBillDetails(b, idx)}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -1051,7 +1083,7 @@ function BillsPage() {
                               ? "bg-amber-50/40 hover:bg-amber-100/50 border-l-amber-500"
                               : "hover:bg-muted/40 border-l-transparent"
                     )}
-                    onClick={() => routerNavigate({ to: "/bills/$id", params: { id: b.id } })}
+                    onClick={() => openBillDetails(b, idx)}
                   >
                     <TableCell className="font-extrabold text-base text-primary font-mono tracking-wide">
                       <div className="flex items-center gap-2">

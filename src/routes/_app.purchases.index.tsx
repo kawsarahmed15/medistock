@@ -28,8 +28,17 @@ import {
   Pill,
   X,
   Filter,
+  History,
+  CheckCircle2,
 } from "lucide-react";
-import { purchasesStore, type Purchase } from "@/lib/storage";
+import {
+  purchasesStore,
+  productsStore,
+  type Purchase,
+  type PurchaseDraft,
+  type SupplierCredit,
+  type SupplierCreditHistoryItem,
+} from "@/lib/storage";
 import { downloadPurchasePdf } from "@/lib/purchase-pdf";
 import { useAuth } from "@/lib/auth-context";
 import { usePersistentSearch } from "@/lib/use-persistent-search";
@@ -57,6 +66,7 @@ import {
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogFooter,
@@ -110,6 +120,8 @@ function PurchasesPage() {
   const { session } = useAuth();
   const isRetailer = resolveBusinessCategory(session?.role) === "retailer";
   const [purchases, setPurchases] = useState<Purchase[]>([]);
+  const [draftPurchases, setDraftPurchases] = useState<PurchaseDraft[]>([]);
+  const [supplierCredits, setSupplierCredits] = useState<SupplierCredit[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery, clearQuery] = usePersistentSearch("medistock_search_purchases", "");
   const [supplierFilter, setSupplierFilter] = useState("all");
@@ -203,6 +215,20 @@ function PurchasesPage() {
   const [kpiModalOpen, setKpiModalOpen] = useState(false);
   const [kpiModalTitle, setKpiModalTitle] = useState("");
   const [kpiModalBills, setKpiModalBills] = useState<Purchase[]>([]);
+  const [pendingBillsModalOpen, setPendingBillsModalOpen] = useState(false);
+  const [settleDraftTarget, setSettleDraftTarget] = useState<PurchaseDraft | null>(null);
+  const [settleDraftMethod, setSettleDraftMethod] = useState<"cash" | "online" | "bank_transfer" | "credit">("cash");
+  const [settleDraftAdvance, setSettleDraftAdvance] = useState("");
+  const [settlingDraft, setSettlingDraft] = useState(false);
+  const [creditSearchQuery, setCreditSearchQuery] = useState("");
+  const [settleSupplierTarget, setSettleSupplierTarget] = useState<SupplierCredit | null>(null);
+  const [settleSupplierAmount, setSettleSupplierAmount] = useState("");
+  const [settleSupplierMethod, setSettleSupplierMethod] = useState<"cash" | "online" | "bank_transfer">("cash");
+  const [settleSupplierNotes, setSettleSupplierNotes] = useState("");
+  const [submittingSupplierPay, setSubmittingSupplierPay] = useState(false);
+  const [historySupplierTarget, setHistorySupplierTarget] = useState<SupplierCredit | null>(null);
+  const [supplierHistory, setSupplierHistory] = useState<SupplierCreditHistoryItem[] | null>(null);
+  const [selectedSupplierDetails, setSelectedSupplierDetails] = useState<SupplierCredit | null>(null);
   const [supplierSearchQuery, setSupplierSearchQuery] = useState("");
   const [selectedPurchaseForReturn, setSelectedPurchaseForReturn] = useState<Purchase | null>(null);
   const [returnQuantities, setReturnQuantities] = useState<Record<string, number>>({});
@@ -292,10 +318,15 @@ function PurchasesPage() {
 
   const loadPurchases = () => {
     setLoading(true);
-    purchasesStore
-      .list()
-      .then((p) => {
+    Promise.all([
+      purchasesStore.list(),
+      purchasesStore.listDrafts().catch(() => [] as PurchaseDraft[]),
+      purchasesStore.getSupplierCredits().catch(() => [] as SupplierCredit[]),
+    ])
+      .then(([p, drafts, credits]) => {
         setPurchases(p);
+        setDraftPurchases(drafts);
+        setSupplierCredits(credits);
         setLoading(false);
       })
       .catch((err) => {
@@ -331,7 +362,7 @@ function PurchasesPage() {
 
     const todayPurchase = todayBills.reduce((s, p) => s + p.total, 0);
     const monthlyPurchase = monthlyBills.reduce((s, p) => s + p.total, 0);
-    const pendingBills = purchases.filter((p) => p.paymentStatus !== "paid").length;
+    const pendingBills = draftPurchases.length;
     const uniqueSuppliers = new Set(purchases.map((p) => p.supplierName).filter(Boolean)).size;
     const purchaseAmount = purchases.reduce((s, p) => s + p.subtotal, 0);
     const gstAmount = purchases.reduce((s, p) => s + p.tax, 0);
@@ -350,7 +381,7 @@ function PurchasesPage() {
       gstAmount,
       stockAddedToday,
     };
-  }, [purchases]);
+  }, [purchases, draftPurchases]);
 
   // Sorting helper
   const handleSort = (field: keyof Purchase | "itemsCount") => {
@@ -387,8 +418,10 @@ function PurchasesPage() {
     }
 
     if (statusFilter !== "all") {
-      if (statusFilter === "pending") {
-        result = result.filter((p) => p.paymentStatus !== "paid");
+      if (statusFilter === "credit") {
+        result = result.filter((p) => p.paymentMethod === "credit");
+      } else if (statusFilter === "paid") {
+        result = result.filter((p) => p.paymentMethod !== "credit" && p.paymentStatus === "paid");
       } else {
         result = result.filter((p) => p.paymentStatus === statusFilter);
       }
@@ -454,7 +487,19 @@ function PurchasesPage() {
         (tgt.tagName === "INPUT" || tgt.tagName === "TEXTAREA" || tgt.isContentEditable) &&
         !isSearchBox;
 
-      if (isOtherInput) {
+      if (
+        isOtherInput ||
+        activeTab !== "all-bills" ||
+        pendingBillsModalOpen ||
+        settleDraftTarget ||
+        settleSupplierTarget ||
+        historySupplierTarget ||
+        selectedSupplierDetails ||
+        showSuppliersModal ||
+        kpiModalOpen ||
+        detailsDialogOpen ||
+        isReturnDialogOpen
+      ) {
         return;
       }
       if (paginatedData.length === 0) return;
@@ -546,10 +591,170 @@ function PurchasesPage() {
   };
 
   const handlePendingBillsClick = () => {
-    const bills = purchases.filter((p) => p.paymentStatus !== "paid");
-    setKpiModalTitle("Pending Bills");
-    setKpiModalBills(bills);
-    setKpiModalOpen(true);
+    setPendingBillsModalOpen(true);
+  };
+
+  const openSettleDraftModal = (draft: PurchaseDraft) => {
+    setSettleDraftTarget(draft);
+    setSettleDraftMethod(draft.paymentMode || "cash");
+    setSettleDraftAdvance("");
+  };
+
+  const handleConfirmSettleDraft = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settleDraftTarget) return;
+    const draft = settleDraftTarget;
+    if (!draft.supplierName?.trim()) {
+      toast.error("Supplier name is missing. Click Edit to complete this draft first.");
+      return;
+    }
+    if (!draft.supplierInvoice?.trim()) {
+      toast.error("Invoice number is missing. Click Edit to complete this draft first.");
+      return;
+    }
+    const rawLines = Array.isArray(draft.lines) ? draft.lines : [];
+    const validLines = rawLines.filter((l: any) => l && (l.name || l.productId));
+    if (validLines.length === 0) {
+      toast.error("This draft has no items. Click Edit to add items.");
+      return;
+    }
+    if (validLines.some((l: any) => !l.batch || !l.expiry)) {
+      toast.error("Batch number and expiry are required on all items. Click Edit to complete them.");
+      return;
+    }
+
+    setSettlingDraft(true);
+    try {
+      const finalLines: any[] = [];
+      for (const line of validLines) {
+        const cleanLine = {
+          ...line,
+          batch: String(line.batch || "").trim().toUpperCase(),
+        };
+        if (cleanLine.isDraftProduct && cleanLine.draftProductDetails) {
+          const newProduct = await productsStore.add({
+            ...cleanLine.draftProductDetails,
+            batch: cleanLine.batch,
+          });
+          finalLines.push({
+            ...cleanLine,
+            productId: newProduct.id,
+            isDraftProduct: undefined,
+            draftProductDetails: undefined,
+          });
+        } else if (!cleanLine.productId) {
+          toast.error(`Product "${cleanLine.name}" is not saved in inventory yet. Click Edit to add it first.`);
+          setSettlingDraft(false);
+          return;
+        } else {
+          finalLines.push(cleanLine);
+        }
+      }
+
+      const metaNotes = JSON.stringify({
+        supplierGst: draft.supplierGst || "",
+        supplierDl: draft.supplierDl || "",
+        supplierAddress: draft.supplierAddress || "",
+        supplierEmail: draft.supplierEmail || "",
+        invoiceDate: draft.invoiceDate || new Date().toISOString().slice(0, 10),
+        purchaseDate: draft.purchaseDate || new Date().toISOString().slice(0, 10),
+        creditDays: draft.creditDays || 0,
+        dueDate: draft.dueDate || "",
+        transportName: draft.transportName || "",
+        lrNumber: draft.lrNumber || "",
+        remarks: draft.remarks || "",
+      });
+
+      const advAmt = settleDraftMethod === "credit" ? Math.max(0, Number(settleDraftAdvance) || 0) : draft.total;
+
+      await purchasesStore.add({
+        draftId: draft.id,
+        supplierName: draft.supplierName,
+        supplierPhone: draft.supplierPhone,
+        supplierInvoice: draft.supplierInvoice,
+        notes: metaNotes,
+        paymentStatus: "paid",
+        paymentMethod: settleDraftMethod,
+        amountPaid: advAmt,
+        subtotal: Number(draft.subtotal || 0),
+        tax: Number(draft.tax || 0),
+        discount: Number(draft.discount || 0),
+        total: Number(draft.total || 0),
+        items: finalLines,
+      });
+
+      toast.success(
+        settleDraftMethod === "credit"
+          ? "Bill confirmed on Supplier Credit and removed from Pending Bills."
+          : "Bill settled and removed from Pending Bills.",
+      );
+      setSettleDraftTarget(null);
+      loadPurchases();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to settle bill");
+    } finally {
+      setSettlingDraft(false);
+    }
+  };
+
+  const handleRemovePendingDraft = async (draft: PurchaseDraft) => {
+    if (!confirm(`Remove pending draft "${draft.supplierInvoice || draft.name}" (${draft.supplierName || "No supplier"})?`)) return;
+    try {
+      await purchasesStore.deleteDraft(draft.id);
+      toast.success("Draft removed from Pending Bills");
+      loadPurchases();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to remove draft");
+    }
+  };
+
+  const openSettleSupplier = (s: SupplierCredit) => {
+    setSettleSupplierTarget(s);
+    setSettleSupplierAmount(s.balance > 0 ? String(s.balance) : "");
+    setSettleSupplierMethod("cash");
+    setSettleSupplierNotes("");
+  };
+
+  const handleConfirmSupplierPay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settleSupplierTarget) return;
+    const amount = Number(settleSupplierAmount);
+    if (!amount || isNaN(amount) || amount <= 0) {
+      toast.error("Enter a valid settlement amount");
+      return;
+    }
+
+    setSubmittingSupplierPay(true);
+    try {
+      await purchasesStore.paySupplier({
+        supplierName: settleSupplierTarget.name,
+        supplierPhone: settleSupplierTarget.phone || undefined,
+        amount,
+        method: settleSupplierMethod,
+        notes: settleSupplierNotes.trim() || undefined,
+      });
+      toast.success("Supplier settlement payment recorded");
+      setSettleSupplierTarget(null);
+      setSettleSupplierAmount("");
+      setSettleSupplierNotes("");
+      loadPurchases();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to record supplier payment");
+    } finally {
+      setSubmittingSupplierPay(false);
+    }
+  };
+
+  const loadSupplierHistory = async (s: SupplierCredit) => {
+    setHistorySupplierTarget(s);
+    setSupplierHistory(null);
+    try {
+      const data = await purchasesStore.getSupplierCreditHistory(s.name, s.phone);
+      setSupplierHistory(data);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to load supplier credit history");
+      setSupplierHistory([]);
+    }
   };
 
   const handleViewDetails = (p: Purchase) => {
@@ -593,59 +798,111 @@ function PurchasesPage() {
   };
 
   const supplierWiseReport = useMemo(() => {
-    const map = new Map<string, { count: number; total: number; pending: number }>();
-    purchases.forEach((p) => {
-      const name = p.supplierName || "Unknown Supplier";
-      const cur = map.get(name) ?? { count: 0, total: 0, pending: 0 };
-      cur.count += 1;
-      cur.total += p.total;
-      cur.pending += p.paymentStatus !== "paid" ? p.total - p.amountPaid : 0;
-      map.set(name, cur);
-    });
-    return Array.from(map.entries()).map(([name, stats]) => ({ name, ...stats }));
-  }, [purchases]);
+    if (supplierCredits.length > 0) {
+      return supplierCredits.map((s) => ({
+        ...s,
+        count: s.totalPurchases,
+        total: s.totalAmount,
+        pending: s.balance,
+      }));
+    }
+    const map = new Map<string, { name: string; phone: string; count: number; total: number; totalCredit: number; totalPaid: number; balance: number; pending: number }>();
+    purchases
+      .filter((p) => !p.number.startsWith("PR-"))
+      .forEach((p) => {
+        const name = p.supplierName || "Unknown Supplier";
+        const cur = map.get(name) ?? { name, phone: p.supplierPhone || "", count: 0, total: 0, totalCredit: 0, totalPaid: 0, balance: 0, pending: 0 };
+        cur.count += 1;
+        cur.total += p.total;
+        if (p.paymentMethod === "credit") {
+          cur.totalCredit += p.total;
+          cur.totalPaid += p.amountPaid;
+        }
+        cur.balance = cur.totalCredit - cur.totalPaid;
+        cur.pending = cur.balance;
+        map.set(name, cur);
+      });
+    return Array.from(map.values());
+  }, [purchases, supplierCredits]);
 
   const detailedSuppliers = useMemo(() => {
+    const creditByName = new Map(
+      supplierCredits.map((sc) => [sc.name.trim().toLowerCase(), sc]),
+    );
     const map = new Map<string, {
       name: string;
       phone: string;
       totalPurchases: number;
       totalAmount: number;
+      totalCredit: number;
       amountPaid: number;
       outstandingBalance: number;
       lastPurchaseDate: string;
       lastInvoiceNumber: string;
     }>();
 
-    purchases.forEach((p) => {
-      const name = p.supplierName || "Unknown Supplier";
-      const cur = map.get(name) ?? {
-        name,
-        phone: p.supplierPhone || "N/A",
-        totalPurchases: 0,
-        totalAmount: 0,
-        amountPaid: 0,
-        outstandingBalance: 0,
-        lastPurchaseDate: "",
-        lastInvoiceNumber: "",
+    purchases
+      .filter((p) => !p.number.startsWith("PR-"))
+      .forEach((p) => {
+        const name = p.supplierName || "Unknown Supplier";
+        const cur = map.get(name) ?? {
+          name,
+          phone: p.supplierPhone || "N/A",
+          totalPurchases: 0,
+          totalAmount: 0,
+          totalCredit: 0,
+          amountPaid: 0,
+          outstandingBalance: 0,
+          lastPurchaseDate: "",
+          lastInvoiceNumber: "",
+        };
+
+        cur.totalPurchases += 1;
+        cur.totalAmount += p.total;
+
+        if (!cur.lastPurchaseDate || new Date(p.createdAt) > new Date(cur.lastPurchaseDate)) {
+          cur.lastPurchaseDate = p.createdAt;
+          if (p.supplierPhone) cur.phone = p.supplierPhone;
+          cur.lastInvoiceNumber = p.supplierInvoice || p.number;
+        }
+
+        map.set(name, cur);
+      });
+
+    return Array.from(map.values()).map((s) => {
+      const sc = creditByName.get(s.name.trim().toLowerCase());
+      return {
+        ...s,
+        totalCredit: sc ? sc.totalCredit : 0,
+        amountPaid: sc ? sc.totalPaid : 0,
+        outstandingBalance: sc ? sc.balance : 0,
       };
-
-      cur.totalPurchases += 1;
-      cur.totalAmount += p.total;
-      cur.amountPaid += p.amountPaid;
-      cur.outstandingBalance += p.paymentStatus !== "paid" ? p.total - p.amountPaid : 0;
-
-      if (!cur.lastPurchaseDate || new Date(p.createdAt) > new Date(cur.lastPurchaseDate)) {
-        cur.lastPurchaseDate = p.createdAt;
-        if (p.supplierPhone) cur.phone = p.supplierPhone;
-        cur.lastInvoiceNumber = p.supplierInvoice || p.number;
-      }
-
-      map.set(name, cur);
     });
+  }, [purchases, supplierCredits]);
 
-    return Array.from(map.values());
-  }, [purchases]);
+  const filteredCreditSuppliers = useMemo(() => {
+    const list = supplierCredits.filter(
+      (s) => s.totalCredit !== 0 || s.totalPaid > 0 || s.balance !== 0,
+    );
+    const needle = creditSearchQuery.trim().toLowerCase();
+    if (!needle) return list;
+    return list.filter(
+      (s) =>
+        s.name.toLowerCase().includes(needle) ||
+        (s.phone || "").toLowerCase().includes(needle),
+    );
+  }, [supplierCredits, creditSearchQuery]);
+
+  const creditTotals = useMemo(() => {
+    return filteredCreditSuppliers.reduce(
+      (acc, s) => ({
+        totalCredit: acc.totalCredit + s.totalCredit,
+        totalPaid: acc.totalPaid + s.totalPaid,
+        balance: acc.balance + s.balance,
+      }),
+      { totalCredit: 0, totalPaid: 0, balance: 0 },
+    );
+  }, [filteredCreditSuppliers]);
 
   const filteredDetailedSuppliers = useMemo(() => {
     const q = supplierSearchQuery.toLowerCase().trim();
@@ -805,7 +1062,7 @@ function PurchasesPage() {
             <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Pending Bills</div>
             <div className="text-2xl font-bold mt-1 text-amber-600">{stats.pendingBills} Bills</div>
             <p className="text-[10px] text-muted-foreground mt-1 flex items-center gap-1">
-              <AlertCircle className="h-3.5 w-3.5 text-amber-600" /> Awaiting supplier payments
+              <AlertCircle className="h-3.5 w-3.5 text-amber-600" /> Draft / unconfirmed bills
             </p>
           </CardContent>
         </Card>
@@ -823,10 +1080,11 @@ function PurchasesPage() {
         </Card>
       </div>
 
-      <Tabs defaultValue="all-bills" className="w-full space-y-4" onValueChange={setActiveTab}>
+      <Tabs value={activeTab} className="w-full space-y-4" onValueChange={setActiveTab}>
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b pb-1 gap-2 print:hidden">
-          <TabsList className="bg-muted/40 p-1">
+          <TabsList className="bg-muted/40 p-1 flex-wrap h-auto">
             <TabsTrigger value="all-bills" className="text-xs">All Purchase Bills</TabsTrigger>
+            <TabsTrigger value="credit-purchase" className="text-xs">Credit of Purchase</TabsTrigger>
             <TabsTrigger value="supplier-wise" className="text-xs">Supplier Wise</TabsTrigger>
             <TabsTrigger value="medicine-wise" className="text-xs">Medicine Wise</TabsTrigger>
             <TabsTrigger value="batch-wise" className="text-xs">Batch & Expiry Ledger</TabsTrigger>
@@ -941,9 +1199,7 @@ function PurchasesPage() {
                 >
                   <option value="all">Payment Status (All)</option>
                   <option value="paid">Paid</option>
-                  <option value="pending">Pending (Unpaid/Partial)</option>
-                  <option value="partial">Partial</option>
-                  <option value="unpaid">Unpaid</option>
+                  <option value="credit">Credit (Settled)</option>
                 </select>
               </div>
             </div>
@@ -1126,18 +1382,19 @@ function PurchasesPage() {
                           <TableCell className="text-center">
                             {isReturnBill ? (
                               <span className="text-xs text-muted-foreground">—</span>
+                            ) : p.paymentMethod === "credit" ? (
+                              <Badge
+                                variant="outline"
+                                className="bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800"
+                              >
+                                CREDIT
+                              </Badge>
                             ) : (
                               <Badge
                                 variant="outline"
-                                className={
-                                  p.paymentStatus === "paid"
-                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                    : p.paymentStatus === "partial"
-                                      ? "bg-amber-50 text-amber-700 border-amber-200"
-                                      : "bg-rose-50 text-rose-700 border-rose-200"
-                                }
+                                className="bg-emerald-50 text-emerald-700 border-emerald-200"
                               >
-                                {p.paymentStatus.toUpperCase()}
+                                PAID
                               </Badge>
                             )}
                           </TableCell>
@@ -1207,6 +1464,138 @@ function PurchasesPage() {
           </Card>
         </TabsContent>
 
+        {/* Tab: Credit of Purchase (mirrors Sale Credit) */}
+        <TabsContent value="credit-purchase" className="space-y-4 outline-none">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <Card className="shadow-soft border-l-4 border-l-primary">
+              <CardContent className="p-4">
+                <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Total Supplier Credit</div>
+                <div className="text-2xl font-bold mt-1 text-primary tabular-nums">
+                  {formatMoney(creditTotals.totalCredit)}
+                </div>
+              </CardContent>
+            </Card>
+            <Card className="shadow-soft border-l-4 border-l-emerald-500">
+              <CardContent className="p-4">
+                <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Total Paid / Settled</div>
+                <div className="text-2xl font-bold mt-1 text-emerald-600 tabular-nums">
+                  {formatMoney(creditTotals.totalPaid)}
+                </div>
+              </CardContent>
+            </Card>
+            <Card className="shadow-soft border-l-4 border-l-rose-500">
+              <CardContent className="p-4">
+                <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Credit Left (Balance)</div>
+                <div className="text-2xl font-bold mt-1 text-destructive tabular-nums">
+                  {formatMoney(creditTotals.balance)}
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          <Card className="shadow-soft">
+            <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3">
+              <div>
+                <CardTitle className="text-base flex items-center gap-2">
+                  <CreditCard className="h-5 w-5 text-primary" />
+                  {filteredCreditSuppliers.length} suppliers with credit history
+                </CardTitle>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Manage suppliers with active purchase credit balances, view credit history, and record settlements.
+                </p>
+              </div>
+              <div className="relative w-full sm:w-72">
+                <Search className="h-4 w-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={creditSearchQuery}
+                  onChange={(e) => setCreditSearchQuery(e.target.value)}
+                  placeholder="Search supplier by name or phone"
+                  className="pl-8 pr-8 h-9 text-xs"
+                />
+                {creditSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setCreditSearchQuery("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 rounded-full hover:bg-muted"
+                    title="Clear search"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </CardHeader>
+            <CardContent>
+              {filteredCreditSuppliers.length === 0 ? (
+                <div className="text-center py-12 text-sm text-muted-foreground">
+                  No purchase credit history found.
+                </div>
+              ) : (
+                <ul className="divide-y">
+                  {filteredCreditSuppliers.map((s) => (
+                    <li
+                      key={`${s.name}-${s.phone}`}
+                      className="flex flex-wrap items-center gap-3 py-4 hover:bg-muted/30 rounded-lg px-2 transition-colors"
+                    >
+                      <div
+                        className="flex-1 min-w-0 cursor-pointer hover:underline"
+                        onClick={() => setSelectedSupplierDetails(s)}
+                      >
+                        <div className="font-medium truncate text-foreground">
+                          {s.name}
+                        </div>
+                        <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-3 mt-0.5">
+                          {s.phone && (
+                            <span className="inline-flex items-center gap-1">
+                              <Phone className="h-3 w-3" /> {s.phone}
+                            </span>
+                          )}
+                          <span>{s.totalPurchases} {s.totalPurchases === 1 ? "Bill" : "Bills"}</span>
+                        </div>
+                      </div>
+                      <div className="text-right tabular-nums font-medium min-w-[170px]">
+                        <div className="text-xs mt-1 space-y-0.5">
+                          <div className="flex justify-between gap-4 text-muted-foreground">
+                            <span>Total Credit:</span> <span>{formatMoney(s.totalCredit)}</span>
+                          </div>
+                          <div className="flex justify-between gap-4 text-muted-foreground">
+                            <span>Total Paid:</span> <span>{formatMoney(s.totalPaid)}</span>
+                          </div>
+                          <div className="flex justify-between gap-4 font-semibold mt-0.5">
+                            <span>Credit Left:</span>
+                            <span
+                              className={
+                                s.balance < 0
+                                  ? "text-emerald-600"
+                                  : s.balance > 0
+                                    ? "text-destructive"
+                                    : "text-emerald-600"
+                              }
+                            >
+                              {s.balance < 0
+                                ? `+${formatMoney(Math.abs(s.balance))} (Advance)`
+                                : s.balance === 0
+                                  ? "Settled"
+                                  : formatMoney(s.balance)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-col gap-2 w-28">
+                        <Button size="sm" variant="outline" onClick={() => loadSupplierHistory(s)}>
+                          <History className="h-3.5 w-3.5 mr-1" /> History
+                        </Button>
+                        <Button size="sm" variant="default" onClick={() => openSettleSupplier(s)}>
+                          Settle
+                        </Button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
         {/* Tab 2: Supplier Wise Report */}
         <TabsContent value="supplier-wise" className="outline-none">
           <Card className="border-border/60 shadow-soft">
@@ -1215,22 +1604,59 @@ function PurchasesPage() {
                 <TableHeader className="bg-muted/40">
                   <TableRow>
                     <TableHead className="font-semibold text-xs py-3">Supplier Name</TableHead>
-                    <TableHead className="font-semibold text-xs py-3 w-[150px] text-right">Bills Count</TableHead>
-                    <TableHead className="font-semibold text-xs py-3 w-[200px] text-right">Total Purchased Value</TableHead>
-                    <TableHead className="font-semibold text-xs py-3 w-[200px] text-right">Outstanding Balance</TableHead>
+                    <TableHead className="font-semibold text-xs py-3 w-[110px] text-right">Bills Count</TableHead>
+                    <TableHead className="font-semibold text-xs py-3 w-[160px] text-right">Total Purchased</TableHead>
+                    <TableHead className="font-semibold text-xs py-3 w-[150px] text-right">Total Credit</TableHead>
+                    <TableHead className="font-semibold text-xs py-3 w-[150px] text-right">Paid / Settled</TableHead>
+                    <TableHead className="font-semibold text-xs py-3 w-[160px] text-right">Credit Left</TableHead>
+                    <TableHead className="font-semibold text-xs py-3 w-[180px] text-center print:hidden">Action</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {supplierWiseReport.map((s) => (
-                    <TableRow key={s.name} className="hover:bg-muted/30">
-                      <TableCell className="font-medium text-foreground text-xs">{s.name}</TableCell>
-                      <TableCell className="text-right font-mono text-xs">{s.count}</TableCell>
-                      <TableCell className="text-right font-mono text-xs font-bold text-primary">{formatMoney(s.total)}</TableCell>
-                      <TableCell className={`text-right font-mono text-xs font-bold ${s.pending > 0 ? "text-destructive" : "text-emerald-600"}`}>
-                        {formatMoney(s.pending)}
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                  {supplierWiseReport.map((s) => {
+                    const supplierObj: SupplierCredit = {
+                      name: s.name,
+                      phone: (s as any).phone || "",
+                      totalPurchases: s.count,
+                      totalAmount: s.total,
+                      totalCredit: (s as any).totalCredit || 0,
+                      totalPaid: (s as any).totalPaid || 0,
+                      balance: (s as any).balance ?? s.pending,
+                      lastPurchaseDate: (s as any).lastPurchaseDate || "",
+                      lastInvoiceNumber: (s as any).lastInvoiceNumber || "",
+                    };
+                    return (
+                      <TableRow key={s.name} className="hover:bg-muted/30">
+                        <TableCell className="font-medium text-foreground text-xs">{s.name}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{s.count}</TableCell>
+                        <TableCell className="text-right font-mono text-xs font-bold text-primary">{formatMoney(s.total)}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{formatMoney(supplierObj.totalCredit)}</TableCell>
+                        <TableCell className="text-right font-mono text-xs text-emerald-600">{formatMoney(supplierObj.totalPaid)}</TableCell>
+                        <TableCell className={`text-right font-mono text-xs font-bold ${supplierObj.balance > 0 ? "text-destructive" : "text-emerald-600"}`}>
+                          {supplierObj.balance > 0 ? formatMoney(supplierObj.balance) : "Settled"}
+                        </TableCell>
+                        <TableCell className="text-center print:hidden">
+                          <div className="flex items-center justify-center gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 text-xs px-2"
+                              onClick={() => loadSupplierHistory(supplierObj)}
+                            >
+                              History
+                            </Button>
+                            <Button
+                              size="sm"
+                              className="h-7 text-xs px-2"
+                              onClick={() => openSettleSupplier(supplierObj)}
+                            >
+                              Settle
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
                 </TableBody>
               </Table>
             </div>
@@ -1601,7 +2027,19 @@ function PurchasesPage() {
                         </div>
                       </div>
                       <div>
-                        <div className="text-muted-foreground">Outstanding</div>
+                        <div className="text-muted-foreground">Total Credit</div>
+                        <div className="font-bold text-foreground mt-0.5">
+                          {formatMoney(supplier.totalCredit)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-muted-foreground">Paid</div>
+                        <div className="font-bold text-emerald-600 mt-0.5">
+                          {formatMoney(supplier.amountPaid)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-muted-foreground">Credit Left</div>
                         <div
                           className={`font-bold mt-0.5 ${
                             supplier.outstandingBalance > 0 ? "text-rose-600 font-semibold" : "text-emerald-600"
@@ -1612,14 +2050,48 @@ function PurchasesPage() {
                             : "Settled"}
                         </div>
                       </div>
-                      <div className="hidden md:block">
-                        <div className="text-muted-foreground">Last Order</div>
-                        <div className="font-medium text-slate-600 mt-0.5">
-                          {new Date(supplier.lastPurchaseDate).toLocaleDateString("en-IN", {
-                            day: "numeric",
-                            month: "short",
-                          })}
-                        </div>
+                      <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs px-2"
+                          onClick={() =>
+                            loadSupplierHistory({
+                              name: supplier.name,
+                              phone: supplier.phone === "N/A" ? "" : supplier.phone,
+                              totalPurchases: supplier.totalPurchases,
+                              totalAmount: supplier.totalAmount,
+                              totalCredit: supplier.totalCredit,
+                              totalPaid: supplier.amountPaid,
+                              balance: supplier.outstandingBalance,
+                              lastPurchaseDate: supplier.lastPurchaseDate,
+                              lastInvoiceNumber: supplier.lastInvoiceNumber,
+                            })
+                          }
+                        >
+                          History
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="h-7 text-xs px-2"
+                          onClick={() =>
+                            openSettleSupplier({
+                              name: supplier.name,
+                              phone: supplier.phone === "N/A" ? "" : supplier.phone,
+                              totalPurchases: supplier.totalPurchases,
+                              totalAmount: supplier.totalAmount,
+                              totalCredit: supplier.totalCredit,
+                              totalPaid: supplier.amountPaid,
+                              balance: supplier.outstandingBalance,
+                              lastPurchaseDate: supplier.lastPurchaseDate,
+                              lastInvoiceNumber: supplier.lastInvoiceNumber,
+                            })
+                          }
+                        >
+                          Settle
+                        </Button>
                       </div>
                     </div>
                   </div>
@@ -2062,6 +2534,413 @@ function PurchasesPage() {
               Close
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Pending Bills (Draft / Unconfirmed) Modal */}
+      <Dialog open={pendingBillsModalOpen} onOpenChange={setPendingBillsModalOpen}>
+        <DialogContent className="max-w-2xl max-h-[85vh] flex flex-col p-0 overflow-hidden bg-background">
+          <DialogHeader className="p-6 pb-4 border-b">
+            <div className="flex justify-between items-center pr-6">
+              <div>
+                <DialogTitle className="text-xl font-bold text-foreground flex items-center gap-2">
+                  <AlertCircle className="h-5 w-5 text-amber-600" /> Pending Bills (Drafts)
+                </DialogTitle>
+                <DialogDescription className="text-xs text-muted-foreground mt-1">
+                  Unconfirmed draft purchase bills awaiting confirmation or settlement. Credit bills are tracked in Credit of Purchase.
+                </DialogDescription>
+              </div>
+              <Badge variant="secondary" className="bg-amber-500/15 text-amber-700 border-amber-500/30">
+                {draftPurchases.length} Pending
+              </Badge>
+            </div>
+          </DialogHeader>
+
+          <div className="flex-1 overflow-y-auto p-6 space-y-3 max-h-[60vh]">
+            {draftPurchases.length === 0 ? (
+              <div className="text-center py-10 text-muted-foreground text-sm">
+                No pending draft purchase bills.
+              </div>
+            ) : (
+              draftPurchases.map((draft) => {
+                const lineCount = Array.isArray(draft.lines) ? draft.lines.filter((l: any) => l?.name || l?.productId).length : 0;
+                return (
+                  <div
+                    key={draft.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 border rounded-xl bg-amber-500/5 border-amber-500/20"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="h-10 w-10 rounded-full bg-amber-500/20 flex items-center justify-center text-amber-700 shrink-0">
+                        <FileText className="h-5 w-5" />
+                      </div>
+                      <div>
+                        <h4 className="font-semibold text-sm text-foreground">
+                          {draft.supplierInvoice || draft.name || "Draft Purchase"}
+                        </h4>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          Supplier: <span className="font-semibold text-foreground">{draft.supplierName || "Unspecified"}</span>
+                        </p>
+                        <p className="text-[10px] text-muted-foreground mt-0.5">
+                          Saved: {new Date(draft.updatedAt || draft.createdAt).toLocaleString("en-IN")} · {lineCount} items
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3 sm:justify-end border-t sm:border-0 pt-2 sm:pt-0">
+                      <div className="text-right mr-2">
+                        <div className="text-[10px] text-muted-foreground">Amount</div>
+                        <div className="font-bold text-primary text-sm font-mono">{formatMoney(draft.total || 0)}</div>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="h-8 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                        onClick={() => openSettleDraftModal(draft)}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Settle
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8 text-xs"
+                        onClick={() => {
+                          setPendingBillsModalOpen(false);
+                          navigate({ to: "/purchases/new", search: { draftId: draft.id } as any });
+                        }}
+                      >
+                        <Edit className="h-3.5 w-3.5 mr-1" /> Edit
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8 text-xs text-rose-600 hover:bg-rose-50 border-rose-200"
+                        onClick={() => handleRemovePendingDraft(draft)}
+                        title="Remove from Pending Bills"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 mr-1" /> Remove
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <DialogFooter className="p-4 border-t bg-muted/10">
+            <Button variant="outline" size="sm" onClick={() => setPendingBillsModalOpen(false)}>
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Settle Pending Draft Bill Dialog */}
+      <Dialog open={!!settleDraftTarget} onOpenChange={(v) => !v && setSettleDraftTarget(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Settle & Confirm Purchase</DialogTitle>
+            <DialogDescription>
+              Confirm {settleDraftTarget?.supplierInvoice || settleDraftTarget?.name} ({settleDraftTarget?.supplierName || "Supplier"}) for {formatMoney(settleDraftTarget?.total || 0)}.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleConfirmSettleDraft} className="space-y-4 pt-2">
+            <div className="space-y-1.5">
+              <Label className="text-xs">Settlement Payment Mode</Label>
+              <div className="grid grid-cols-2 gap-2">
+                {(["cash", "online", "bank_transfer", "credit"] as const).map((m) => (
+                  <Button
+                    key={m}
+                    type="button"
+                    size="sm"
+                    variant={settleDraftMethod === m ? "default" : "outline"}
+                    className="capitalize text-xs"
+                    onClick={() => setSettleDraftMethod(m)}
+                  >
+                    {m.replace("_", " ")}
+                  </Button>
+                ))}
+              </div>
+            </div>
+            {settleDraftMethod === "credit" && (
+              <div className="space-y-1.5">
+                <Label className="text-xs">Advance Paid (optional)</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="0.00"
+                  value={settleDraftAdvance}
+                  onChange={(e) => setSettleDraftAdvance(e.target.value)}
+                />
+                <p className="text-[11px] text-muted-foreground">
+                  Remaining amount will be added to {settleDraftTarget?.supplierName || "this supplier"}'s credit ledger.
+                </p>
+              </div>
+            )}
+            <DialogFooter>
+              <Button type="button" variant="ghost" onClick={() => setSettleDraftTarget(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={settlingDraft}>
+                {settlingDraft ? "Settling..." : "Confirm & Settle"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Settle Supplier Credit Payment Dialog */}
+      <Dialog open={!!settleSupplierTarget} onOpenChange={(v) => !v && setSettleSupplierTarget(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Settle Supplier Credit</DialogTitle>
+            <DialogDescription>
+              Record a settlement payment for {settleSupplierTarget?.name}.
+            </DialogDescription>
+          </DialogHeader>
+          {settleSupplierTarget && (
+            <form onSubmit={handleConfirmSupplierPay} className="space-y-4 pt-2">
+              <div className="grid grid-cols-3 gap-2 rounded-lg border bg-muted/30 p-2.5 text-center text-xs">
+                <div>
+                  <span className="text-muted-foreground block text-[10px]">Total Credit</span>
+                  <span className="font-bold">{formatMoney(settleSupplierTarget.totalCredit)}</span>
+                </div>
+                <div>
+                  <span className="text-muted-foreground block text-[10px]">Paid</span>
+                  <span className="font-bold text-emerald-600">{formatMoney(settleSupplierTarget.totalPaid)}</span>
+                </div>
+                <div>
+                  <span className="text-muted-foreground block text-[10px]">Credit Left</span>
+                  <span className="font-bold text-destructive">{formatMoney(settleSupplierTarget.balance)}</span>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Settlement Amount</Label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">₹</span>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={settleSupplierAmount}
+                    onChange={(e) => setSettleSupplierAmount(e.target.value)}
+                    className="pl-7"
+                    autoFocus
+                  />
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Payment Method</Label>
+                <div className="flex gap-2">
+                  {(["cash", "online", "bank_transfer"] as const).map((m) => (
+                    <Button
+                      key={m}
+                      type="button"
+                      size="sm"
+                      variant={settleSupplierMethod === m ? "default" : "outline"}
+                      className="flex-1 capitalize text-xs"
+                      onClick={() => setSettleSupplierMethod(m)}
+                    >
+                      {m === "bank_transfer" ? "Bank" : m}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Notes (optional)</Label>
+                <Input
+                  placeholder="e.g. UTR / Cheque / Bill reference"
+                  value={settleSupplierNotes}
+                  onChange={(e) => setSettleSupplierNotes(e.target.value)}
+                />
+              </div>
+              <DialogFooter>
+                <Button type="button" variant="ghost" onClick={() => setSettleSupplierTarget(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={submittingSupplierPay}>
+                  {submittingSupplierPay ? "Saving..." : "Save Settlement"}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Supplier Credit History Dialog */}
+      <Dialog open={!!historySupplierTarget} onOpenChange={(v) => !v && setHistorySupplierTarget(null)}>
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Supplier Credit History</DialogTitle>
+            <DialogDescription>{historySupplierTarget?.name}{historySupplierTarget?.phone ? ` · ${historySupplierTarget.phone}` : ""}</DialogDescription>
+          </DialogHeader>
+          {!supplierHistory ? (
+            <div className="py-8 text-center text-sm text-muted-foreground animate-pulse">Loading history...</div>
+          ) : supplierHistory.length === 0 ? (
+            <div className="py-8 text-center text-muted-foreground text-sm">No credit history found for this supplier.</div>
+          ) : (
+            <div className="max-h-[60vh] overflow-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Date</TableHead>
+                    <TableHead>Type / Reference</TableHead>
+                    <TableHead className="text-right">Amount</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {supplierHistory.map((h) => (
+                    <TableRow key={h.id}>
+                      <TableCell className="text-xs">
+                        {new Date(h.created_at).toLocaleDateString("en-IN", {
+                          day: "2-digit",
+                          month: "short",
+                          year: "numeric",
+                        })}
+                      </TableCell>
+                      <TableCell>
+                        {h.type === "purchase" ? (
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <Badge variant="outline" className="text-destructive border-destructive/20 bg-destructive/10">
+                              Credit Bill
+                            </Badge>
+                            <span className="text-xs font-mono text-muted-foreground">
+                              {h.number}{h.supplier_invoice ? ` (${h.supplier_invoice})` : ""}
+                            </span>
+                          </div>
+                        ) : h.type === "return" ? (
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <Badge variant="outline" className="text-amber-600 border-amber-600/20 bg-amber-600/10">
+                              Purchase Return
+                            </Badge>
+                            <span className="text-xs font-mono text-muted-foreground">{h.number}</span>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <Badge variant="outline" className="text-emerald-600 border-emerald-600/20 bg-emerald-600/10">
+                              {h.is_advance ? "Advance" : "Settlement"}
+                            </Badge>
+                            <span className="text-xs text-muted-foreground capitalize">
+                              {String(h.method || "cash").replace("_", " ")}
+                              {h.notes ? ` · ${h.notes}` : ""}
+                            </span>
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right font-medium tabular-nums">
+                        {h.type === "purchase" ? (
+                          <span className="text-destructive">-{formatMoney(h.amount)}</span>
+                        ) : h.type === "return" ? (
+                          <span className="text-emerald-600">+{formatMoney(Math.abs(h.amount))}</span>
+                        ) : (
+                          <span className="text-emerald-600">+{formatMoney(h.amount)}</span>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Supplier Credit Details Dialog */}
+      <Dialog open={!!selectedSupplierDetails} onOpenChange={(v) => !v && setSelectedSupplierDetails(null)}>
+        <DialogContent className="max-w-3xl max-h-[85vh] overflow-auto">
+          <DialogHeader>
+            <DialogTitle>Supplier Credit Details</DialogTitle>
+            <DialogDescription>
+              Credit summary and purchase bills for {selectedSupplierDetails?.name}.
+            </DialogDescription>
+          </DialogHeader>
+          {selectedSupplierDetails && (() => {
+            const supplierBills = purchases.filter(
+              (p) =>
+                !p.number.startsWith("PR-") &&
+                (p.supplierName || "").trim().toLowerCase() === selectedSupplierDetails.name.trim().toLowerCase(),
+            );
+            return (
+              <div className="space-y-5 pt-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="bg-muted/30 p-3 rounded text-center">
+                    <span className="text-[10px] uppercase text-muted-foreground block">Bills</span>
+                    <span className="text-xl font-bold">{selectedSupplierDetails.totalPurchases}</span>
+                  </div>
+                  <div className="bg-muted/30 p-3 rounded text-center">
+                    <span className="text-[10px] uppercase text-muted-foreground block">Total Credit</span>
+                    <span className="text-xl font-bold text-primary">{formatMoney(selectedSupplierDetails.totalCredit)}</span>
+                  </div>
+                  <div className="bg-muted/30 p-3 rounded text-center">
+                    <span className="text-[10px] uppercase text-muted-foreground block">Total Paid</span>
+                    <span className="text-xl font-bold text-emerald-600">{formatMoney(selectedSupplierDetails.totalPaid)}</span>
+                  </div>
+                  <div className="bg-muted/30 p-3 rounded text-center">
+                    <span className="text-[10px] uppercase text-muted-foreground block">Credit Left</span>
+                    <span className={`text-xl font-bold ${selectedSupplierDetails.balance > 0 ? "text-destructive" : "text-emerald-600"}`}>
+                      {selectedSupplierDetails.balance > 0 ? formatMoney(selectedSupplierDetails.balance) : "Settled"}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => loadSupplierHistory(selectedSupplierDetails)}
+                  >
+                    <History className="h-3.5 w-3.5 mr-1" /> History
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      const s = selectedSupplierDetails;
+                      setSelectedSupplierDetails(null);
+                      openSettleSupplier(s);
+                    }}
+                  >
+                    Settle Balance
+                  </Button>
+                </div>
+
+                <div className="space-y-2 border-t pt-4">
+                  <h3 className="font-semibold text-sm">Purchase Bills</h3>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>PO No.</TableHead>
+                        <TableHead>Invoice No.</TableHead>
+                        <TableHead>Date</TableHead>
+                        <TableHead>Mode</TableHead>
+                        <TableHead className="text-right">Total</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {supplierBills.map((b) => (
+                        <TableRow
+                          key={b.id}
+                          className="cursor-pointer hover:bg-muted/40"
+                          onClick={() => {
+                            setSelectedSupplierDetails(null);
+                            handleViewDetails(b);
+                          }}
+                        >
+                          <TableCell className="font-mono text-xs font-semibold text-primary">{b.number}</TableCell>
+                          <TableCell className="font-mono text-xs">{b.supplierInvoice || "—"}</TableCell>
+                          <TableCell className="text-xs">{new Date(b.createdAt).toLocaleDateString("en-IN")}</TableCell>
+                          <TableCell className="capitalize text-xs">{b.paymentMethod.replace("_", " ")}</TableCell>
+                          <TableCell className="text-right font-medium tabular-nums text-xs">{formatMoney(b.total)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              </div>
+            );
+          })()}
         </DialogContent>
       </Dialog>
     </div>
