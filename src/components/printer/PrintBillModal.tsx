@@ -50,9 +50,7 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
     initialTemplateId || baseSettings.customization.templateId || "tmpl-ref-2-modern-ledger",
   );
 
-  const [paperPreset, setPaperPreset] = useState<PaperPreset>(
-    baseSettings.paperPreset || "HALF_A4_SINGLE",
-  );
+  const [paperPreset, setPaperPreset] = useState<PaperPreset>("A4_DUAL_COPY");
 
   const [copies, setCopies] = useState<number>(baseSettings.autoCopies || 1);
   const [zoom, setZoom] = useState<number>(85);
@@ -207,8 +205,8 @@ export const PrintBillModal: React.FC<PrintBillModalProps> = ({
                 onChange={(e) => setPaperPreset(e.target.value as PaperPreset)}
                 className="text-xs font-semibold rounded-md border border-input bg-background px-2.5 py-1 focus:outline-none focus:ring-1 focus:ring-primary shadow-2xs"
               >
-                <option value="HALF_A4_SINGLE">Half A4 (A5 Landscape)</option>
                 <option value="A4_DUAL_COPY">A4 Half-Page (Top Half on A4 Paper)</option>
+                <option value="HALF_A4_SINGLE">Half A4 (A5 Landscape)</option>
                 <option value="A4_PORTRAIT">Full A4 Portrait</option>
                 <option value="THERMAL_80MM">3-Inch Thermal Receipt (80mm)</option>
               </select>

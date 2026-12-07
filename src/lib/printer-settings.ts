@@ -121,8 +121,8 @@ export const DEFAULT_PRINT_COLUMNS: Record<PrintColumnKey, boolean> = {
 
 export const DEFAULT_CUSTOMIZATION: PrintCustomization = {
   templateId: "tmpl-ref-2-modern-ledger",
-  paperPreset: "HALF_A4_SINGLE",
-  scaleMode: "HALF_A4_SINGLE",
+  paperPreset: "A4_DUAL_COPY",
+  scaleMode: "A4_DUAL_COPY",
   primaryColor: "#0a5c55",
   fontFamily: "'Segoe UI', Tahoma, Geneva, Verdana, sans-serif",
   fontSize: "regular",
@@ -157,7 +157,7 @@ export const DEFAULT_CUSTOMIZATION: PrintCustomization = {
 export const DEFAULT_PRINTER_SETTINGS: PrinterSettings = {
   workflowMode: "PREVIEW_MODAL",
   printerName: "Default System Printer",
-  paperPreset: "HALF_A4_SINGLE",
+  paperPreset: "A4_DUAL_COPY",
   marginsMm: {
     top: 5,
     bottom: 5,

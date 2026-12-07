@@ -732,14 +732,14 @@ export const PrinterSettingsTab: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
             {[
               {
-                id: "HALF_A4_SINGLE",
-                name: "Half-A4 Single (A5 Landscape)",
-                desc: "Standard 210×148 mm pharmacy invoice. Fast & economic.",
-              },
-              {
                 id: "A4_DUAL_COPY",
                 name: "A4 Half-Page (Top Half on A4)",
                 desc: "1 bill on top half of A4 sheet; bottom half remains blank white.",
+              },
+              {
+                id: "HALF_A4_SINGLE",
+                name: "Half-A4 Single (A5 Landscape)",
+                desc: "Standard 210×148 mm pharmacy invoice. Fast & economic.",
               },
               {
                 id: "A4_PORTRAIT",

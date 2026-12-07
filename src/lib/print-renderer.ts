@@ -113,7 +113,7 @@ export function renderBillHtml(
   const color = cust.primaryColor || "#0a5c55";
   const font = cust.fontFamily || "'Segoe UI', Tahoma, Geneva, Verdana, sans-serif";
   const density = cust.fontSize || "regular";
-  const paperPreset = cust.paperPreset || settings.paperPreset || "HALF_A4_SINGLE";
+  const paperPreset = cust.paperPreset || settings.paperPreset || "A4_DUAL_COPY";
   const templateId = cust.templateId || "tmpl-ref-2-modern-ledger";
 
   const fontSizeBase =
@@ -250,11 +250,16 @@ export function renderBillHtml(
               case "hsn":
                 content = `<span style="font-family: monospace; font-size: 9px;">${escapeHtml(it.sku || it.hsn || "-")}</span>`;
                 break;
-              case "qty":
-                content = `<strong>${itemQty}</strong>`;
+              case "qty": {
+                const freeQtyVal = !isReturned ? Number(it.freeQty || 0) : 0;
+                const showInlineFree = freeQtyVal > 0 && !cust.columns?.freeQty;
+                content = showInlineFree
+                  ? `<strong>${itemQty}</strong><span style="color: ${color}; font-weight: 700;">+${freeQtyVal}</span>`
+                  : `<strong>${itemQty}</strong>`;
                 break;
+              }
               case "freeQty":
-                content = `${it.freeQty || 0}`;
+                content = `${Number(it.freeQty) || 0}`;
                 break;
               case "mrp":
                 content = `<span style="font-family: monospace;">${itemMrp}</span>`;
@@ -326,21 +331,27 @@ export function renderBillHtml(
             </thead>
             <tbody>
               ${items
-                .map(
-                  (it: any) => `
+                .map((it: any) => {
+                  const isItemReturned = Number(it.qty || 0) < 0 || it.isReturnItem;
+                  const itemFree = !isItemReturned ? Number(it.freeQty || 0) : 0;
+                  return `
                 <tr>
                   <td style="padding: 2px 0;">${escapeHtml(it.name || it.productName)}</td>
-                  <td style="text-align: right; padding: 2px 0;">${it.qty}</td>
+                  <td style="text-align: right; padding: 2px 0;">${it.qty}${itemFree > 0 ? `+${itemFree}` : ""}</td>
                   <td style="text-align: right; padding: 2px 0;">${Number(it.price || it.unitRate || 0).toFixed(2)}</td>
                   <td style="text-align: right; padding: 2px 0; font-weight: bold;">${(Number(it.price || 0) * Number(it.qty || 0)).toFixed(2)}</td>
                 </tr>
-              `,
-                )
+              `;
+                })
                 .join("")}
             </tbody>
           </table>
 
           <div style="border-top: 1px dashed #000; padding-top: 4px; font-size: 10px; margin-bottom: 6px;">
+            <div style="display: flex; justify-content: space-between; font-size: 9px; margin-bottom: 2px;">
+              <span>Items: ${items.length}</span>
+              <span>Net Qty: ${totalQty}${totalFree > 0 ? ` (+${totalFree} Free)` : ""}</span>
+            </div>
             <div style="display: flex; justify-content: space-between;"><span>Subtotal:</span><span>₹${subtotal.toFixed(2)}</span></div>
             ${discount > 0 ? `<div style="display: flex; justify-content: space-between;"><span>Discount:</span><span>-₹${discount.toFixed(2)}</span></div>` : ""}
             <div style="display: flex; justify-content: space-between;"><span>GST:</span><span>₹${tax.toFixed(2)}</span></div>
@@ -533,6 +544,7 @@ export function renderBillHtml(
             <div style="border-top: 1.5px solid #0f172a; padding-top: 6px; margin-top: 8px;">
               <div style="display: flex; justify-content: space-between; align-items: flex-end;">
                 <div style="font-size: 9px; color: #475569; max-width: 60%;">
+                  <div style="margin-bottom: 2px; color: #0f172a;"><b>Items:</b> ${items.length} &nbsp;|&nbsp; <b>Net Qty:</b> ${totalQty}${totalFree > 0 ? ` <b>(+${totalFree} Free)</b>` : ""}</div>
                   <div><b>Words:</b> ${escapeHtml(amountInWords)}</div>
                   <div style="margin-top: 2px;">${escapeHtml(cust.termsText || "Goods once sold cannot be returned.")}</div>
                 </div>
@@ -614,6 +626,7 @@ export function renderBillHtml(
           <div style="border-top: 1.5px solid #000; padding-top: 4px; margin-top: 6px;">
             <div style="display: flex; justify-content: space-between; align-items: center; font-size: 9.5px;">
               <div style="max-width: 60%;">
+                <div style="margin-bottom: 2px;"><b>Items:</b> ${items.length} &nbsp;|&nbsp; <b>Net Qty:</b> ${totalQty}${totalFree > 0 ? ` <b>(+${totalFree} Free)</b>` : ""}</div>
                 <div><b>Rupees:</b> ${escapeHtml(amountInWords)}</div>
                 <div style="font-size: 8.5px; color: #333; margin-top: 1px;">${escapeHtml(cust.termsText || "Goods once sold will not be taken back without valid bill.")}</div>
               </div>
@@ -687,6 +700,7 @@ export function renderBillHtml(
           <div style="border-top: 1.5px solid #18232d; padding: 8px 12px; background: #fff;">
             <div style="display: flex; justify-content: space-between; align-items: center;">
               <div style="font-size: 9px; color: #475569; max-width: 60%;">
+                <div style="margin-bottom: 2px; color: #0f172a;"><b>Items:</b> ${items.length} &nbsp;|&nbsp; <b>Net Qty:</b> ${totalQty}${totalFree > 0 ? ` <b style="color: ${color};">(+${totalFree} Free)</b>` : ""}</div>
                 <div><b>Rupees:</b> ${escapeHtml(amountInWords)}</div>
                 <div style="margin-top: 2px;">${escapeHtml(cust.termsText || "Goods once sold are not refundable.")}</div>
               </div>
@@ -794,6 +808,9 @@ export function renderBillHtml(
           <!-- Left: Terms & Greeting -->
           <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between;">
             <div>
+              <div style="font-size: 8.5px; color: #1e293b; margin-bottom: 3px;">
+                <b>Items:</b> ${items.length} &nbsp;|&nbsp; <b>Net Qty:</b> ${totalQty}${totalFree > 0 ? ` <span style="color: ${color}; font-weight: 700;">(+${totalFree} Free)</span>` : ""}
+              </div>
               <div style="font-size: 8px; letter-spacing: 0.06em; text-transform: uppercase; color: ${color}; font-weight: bold; margin-bottom: 1px;">
                 Terms &amp; Conditions
               </div>
