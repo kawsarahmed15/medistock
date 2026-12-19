@@ -950,7 +950,7 @@ function CartPage() {
         setEntryActiveIdx((prev) => (prev > 0 ? prev - 1 : entryMatches.length - 1));
       } else if (cart.items.length > 0) {
         e.preventDefault();
-        focusCell(cart.items.length - 1, 4); // Focus Qty of last row
+        focusCell(cart.items.length - 1, 0); // Focus Product Name of last row
       } else {
         e.preventDefault();
         partyInputRef.current?.focus();
