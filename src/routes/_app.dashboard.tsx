@@ -22,7 +22,7 @@ import {
   EyeOff,
   CheckCircle2,
   ClipboardList,
-  LogOut,
+  Power,
   type LucideIcon,
 } from "lucide-react";
 import { productsStore, billsStore, type Product, type Bill } from "@/lib/storage";
@@ -72,7 +72,7 @@ function DashboardPage() {
   const [exitBlocked, setExitBlocked] = useState(false);
   const exitTimerRef = useRef<number | null>(null);
 
-  const { session, logout } = useAuth();
+  const { session } = useAuth();
   const { count } = useCart();
   const navigate = useNavigate();
 
@@ -379,8 +379,8 @@ function DashboardPage() {
             hotkey: "X",
             title: "Exit",
             path: "#exit",
-            desc: "Close Chrome app window or exit MediStock",
-            icon: LogOut,
+            desc: "Close Chrome app window",
+            icon: Power,
             action: "exit",
           },
         ],
@@ -795,56 +795,58 @@ function DashboardPage() {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <LogOut className="h-5 w-5 text-rose-500" />
-              {exitBlocked ? "Close Tab to Exit" : "Exit MediStock?"}
+              <Power className="h-5 w-5 text-rose-500" />
+              {exitBlocked ? "Close Chrome Window to Exit" : "Exit MediStock?"}
             </DialogTitle>
             <DialogDescription>
               {exitBlocked
-                ? "Your browser prevented this page from closing automatically. Press Ctrl + W (or Cmd + W on Mac / Alt + F4 for app window) to close it."
-                : "This will close the MediStock app window or current page."}
+                ? "Chrome prevented this tab from closing automatically. Press Ctrl + W (Windows/Linux), Cmd + W (Mac), or Alt + F4 to close the app window."
+                : "This will close the MediStock Chrome app window without signing you out."}
             </DialogDescription>
           </DialogHeader>
 
           {exitBlocked && (
             <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
-              Tip: When MediStock is opened as an installed Chrome app window, clicking{" "}
-              <span className="font-semibold">Exit</span> closes the window directly.
+              Your session stays saved. When MediStock is opened as an installed Chrome app window,
+              clicking <span className="font-semibold">Exit</span> closes the window automatically.
             </div>
           )}
 
           <DialogFooter className="gap-2 sm:gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                setExitDialogOpen(false);
-                setExitBlocked(false);
-              }}
-            >
-              Cancel
-            </Button>
             {exitBlocked ? (
               <Button
                 type="button"
-                variant="destructive"
+                variant="outline"
+                autoFocus
                 onClick={() => {
                   setExitDialogOpen(false);
-                  void logout();
+                  setExitBlocked(false);
                 }}
               >
-                <LogOut className="h-4 w-4 mr-1.5" />
-                Sign Out
+                OK
               </Button>
             ) : (
-              <Button
-                type="button"
-                variant="destructive"
-                autoFocus
-                onClick={confirmExitApp}
-              >
-                <LogOut className="h-4 w-4 mr-1.5" />
-                Exit
-              </Button>
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setExitDialogOpen(false);
+                    setExitBlocked(false);
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  autoFocus
+                  onClick={confirmExitApp}
+                >
+                  <Power className="h-4 w-4 mr-1.5" />
+                  Exit App
+                </Button>
+              </>
             )}
           </DialogFooter>
         </DialogContent>
