@@ -2984,8 +2984,8 @@ function CartPage() {
                         }
                       } else if (e.key === "Enter") {
                         e.preventDefault();
-                        savePaymentBtnRef.current?.focus();
-                        savePaymentBtnRef.current?.scrollIntoView({ block: "nearest" });
+                        discountFlatInputRef.current?.focus();
+                        discountFlatInputRef.current?.select();
                       }
                     }}
                     className={cn(
