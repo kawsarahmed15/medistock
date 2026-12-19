@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Pill, Eye, EyeOff, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,6 +20,12 @@ function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [expired, setExpired] = useState(false);
+  const emailInputRef = useRef<HTMLInputElement>(null);
+  const passwordInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    emailInputRef.current?.focus();
+  }, []);
 
   useEffect(() => {
     const searchParams = new URLSearchParams(window.location.search);
@@ -99,11 +105,23 @@ function LoginPage() {
               <div className="space-y-2">
                 <Label htmlFor="email">Username or Admin Email</Label>
                 <Input
+                  ref={emailInputRef}
                   id="email"
                   type="text"
                   required
+                  autoFocus
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      if (!e.currentTarget.value.trim()) {
+                        emailInputRef.current?.reportValidity();
+                        return;
+                      }
+                      passwordInputRef.current?.focus();
+                    }
+                  }}
                   className="h-12"
                   placeholder="e.g. zafarekbal or admin@example.com"
                 />
@@ -120,6 +138,7 @@ function LoginPage() {
                 </div>
                 <div className="relative">
                   <Input
+                    ref={passwordInputRef}
                     id="password"
                     type={showPassword ? "text" : "password"}
                     required
