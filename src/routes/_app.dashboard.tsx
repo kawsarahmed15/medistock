@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { useCart } from "@/lib/cart-context";
 import {
@@ -22,7 +22,7 @@ import {
   EyeOff,
   CheckCircle2,
   ClipboardList,
-  Power,
+  LogOut,
   type LucideIcon,
 } from "lucide-react";
 import { productsStore, billsStore, type Product, type Bill } from "@/lib/storage";
@@ -69,48 +69,18 @@ function DashboardPage() {
   const [hideAmounts, setHideAmounts] = useState(false);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [exitDialogOpen, setExitDialogOpen] = useState(false);
-  const [exitBlocked, setExitBlocked] = useState(false);
-  const exitTimerRef = useRef<number | null>(null);
 
-  const { session } = useAuth();
+  const { session, logout } = useAuth();
   const { count } = useCart();
   const navigate = useNavigate();
 
-  useEffect(() => {
-    return () => {
-      if (exitTimerRef.current !== null) {
-        window.clearTimeout(exitTimerRef.current);
-      }
-    };
-  }, []);
-
   const handleExitApp = () => {
-    setExitBlocked(false);
     setExitDialogOpen(true);
   };
 
   const confirmExitApp = () => {
-    if (exitTimerRef.current !== null) {
-      window.clearTimeout(exitTimerRef.current);
-    }
-
-    try {
-      window.close();
-    } catch {
-      // ignore
-    }
-
-    try {
-      window.open("", "_self")?.close();
-    } catch {
-      // ignore
-    }
-
-    exitTimerRef.current = window.setTimeout(() => {
-      if (!window.closed) {
-        setExitBlocked(true);
-      }
-    }, 200);
+    setExitDialogOpen(false);
+    void logout();
   };
 
   const handleItemSelect = (item: { path: string; action?: string }) => {
@@ -379,8 +349,8 @@ function DashboardPage() {
             hotkey: "X",
             title: "Exit",
             path: "#exit",
-            desc: "Close Chrome app window",
-            icon: Power,
+            desc: "Sign out and exit MediStock",
+            icon: LogOut,
             action: "exit",
           },
         ],
@@ -785,69 +755,35 @@ function DashboardPage() {
         </div>
       </footer>
 
-      <Dialog
-        open={exitDialogOpen}
-        onOpenChange={(open) => {
-          setExitDialogOpen(open);
-          if (!open) setExitBlocked(false);
-        }}
-      >
+      <Dialog open={exitDialogOpen} onOpenChange={setExitDialogOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Power className="h-5 w-5 text-rose-500" />
-              {exitBlocked ? "Close Chrome Window to Exit" : "Exit MediStock?"}
+              <LogOut className="h-5 w-5 text-rose-500" />
+              Exit &amp; Logout?
             </DialogTitle>
             <DialogDescription>
-              {exitBlocked
-                ? "Chrome prevented this tab from closing automatically. Press Ctrl + W (Windows/Linux), Cmd + W (Mac), or Alt + F4 to close the app window."
-                : "This will close the MediStock Chrome app window without signing you out."}
+              Are you sure you want to log out of MediStock?
             </DialogDescription>
           </DialogHeader>
 
-          {exitBlocked && (
-            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
-              Your session stays saved. When MediStock is opened as an installed Chrome app window,
-              clicking <span className="font-semibold">Exit</span> closes the window automatically.
-            </div>
-          )}
-
           <DialogFooter className="gap-2 sm:gap-2">
-            {exitBlocked ? (
-              <Button
-                type="button"
-                variant="outline"
-                autoFocus
-                onClick={() => {
-                  setExitDialogOpen(false);
-                  setExitBlocked(false);
-                }}
-              >
-                OK
-              </Button>
-            ) : (
-              <>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setExitDialogOpen(false);
-                    setExitBlocked(false);
-                  }}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="button"
-                  variant="destructive"
-                  autoFocus
-                  onClick={confirmExitApp}
-                >
-                  <Power className="h-4 w-4 mr-1.5" />
-                  Exit App
-                </Button>
-              </>
-            )}
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setExitDialogOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              autoFocus
+              onClick={confirmExitApp}
+            >
+              <LogOut className="h-4 w-4 mr-1.5" />
+              Logout
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
