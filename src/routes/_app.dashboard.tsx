@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { useCart } from "@/lib/cart-context";
 import {
@@ -22,9 +22,20 @@ import {
   EyeOff,
   CheckCircle2,
   ClipboardList,
+  LogOut,
+  type LucideIcon,
 } from "lucide-react";
 import { productsStore, billsStore, type Product, type Bill } from "@/lib/storage";
 import { DashboardSkeleton } from "@/components/loading-skeleton";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 export const Route = createFileRoute("/_app/dashboard")({
   component: DashboardPage,
@@ -34,16 +45,81 @@ function formatMoney(n: number) {
   return new Intl.NumberFormat(undefined, { style: "currency", currency: "INR" }).format(n);
 }
 
+interface DashboardMenuItem {
+  num: string;
+  hotkey: string;
+  title: string;
+  path: string;
+  desc: string;
+  icon: LucideIcon;
+  badge?: string;
+  action?: "exit";
+}
+
+interface DashboardMenuGroup {
+  key: string;
+  label: string;
+  items: DashboardMenuItem[];
+}
+
 function DashboardPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [bills, setBills] = useState<Bill[]>([]);
   const [loading, setLoading] = useState(true);
   const [hideAmounts, setHideAmounts] = useState(false);
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const [exitDialogOpen, setExitDialogOpen] = useState(false);
+  const [exitBlocked, setExitBlocked] = useState(false);
+  const exitTimerRef = useRef<number | null>(null);
 
-  const { session } = useAuth();
+  const { session, logout } = useAuth();
   const { count } = useCart();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    return () => {
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleExitApp = () => {
+    setExitBlocked(false);
+    setExitDialogOpen(true);
+  };
+
+  const confirmExitApp = () => {
+    if (exitTimerRef.current !== null) {
+      window.clearTimeout(exitTimerRef.current);
+    }
+
+    try {
+      window.close();
+    } catch {
+      // ignore
+    }
+
+    try {
+      window.open("", "_self")?.close();
+    } catch {
+      // ignore
+    }
+
+    exitTimerRef.current = window.setTimeout(() => {
+      if (!window.closed) {
+        setExitBlocked(true);
+      }
+    }, 200);
+  };
+
+  const handleItemSelect = (item: { path: string; action?: string }) => {
+    if (item.action === "exit") {
+      handleExitApp();
+      return;
+    }
+    navigate({ to: item.path });
+  };
 
   const expiryDays = session?.expiryDays ?? 60;
   const lowStockQty = session?.lowStockQty ?? 10;
@@ -130,7 +206,7 @@ function DashboardPage() {
   }, [products]);
 
   // Reference groups & menu items matching https://medistock.docslot.in/#/
-  const menuGroups = useMemo(() => {
+  const menuGroups = useMemo<DashboardMenuGroup[]>(() => {
     if (isEmployee) {
       return [
         {
@@ -298,6 +374,15 @@ function DashboardPage() {
             desc: "Printer, store profile, GSTIN and backup",
             icon: Settings,
           },
+          {
+            num: "X",
+            hotkey: "X",
+            title: "Exit",
+            path: "#exit",
+            desc: "Close Chrome app window or exit MediStock",
+            icon: LogOut,
+            action: "exit",
+          },
         ],
       },
     ];
@@ -308,6 +393,8 @@ function DashboardPage() {
 
   // Hotkey navigation matching reference
   useEffect(() => {
+    if (exitDialogOpen) return;
+
     const handleKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
@@ -322,17 +409,17 @@ function DashboardPage() {
       const matchNum = flatItems.find((item) => item.num === e.key);
       if (matchNum) {
         e.preventDefault();
-        navigate({ to: matchNum.path });
+        handleItemSelect(matchNum);
         return;
       }
 
-      // Hotkey by Letter (S, P, C, B, K, L, R, U, I, M, T)
+      // Hotkey by Letter (S, P, C, B, K, L, R, U, I, M, T, X)
       if (!e.ctrlKey && !e.altKey && !e.metaKey && e.key.length === 1) {
         const keyUpper = e.key.toUpperCase();
         const matchHotkey = flatItems.find((item) => item.hotkey.toUpperCase() === keyUpper);
         if (matchHotkey) {
           e.preventDefault();
-          navigate({ to: matchHotkey.path });
+          handleItemSelect(matchHotkey);
           return;
         }
       }
@@ -353,13 +440,13 @@ function DashboardPage() {
       } else if (e.key === "Enter") {
         e.preventDefault();
         const item = flatItems[selectedIdx];
-        if (item) navigate({ to: item.path });
+        if (item) handleItemSelect(item);
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [flatItems, selectedIdx, navigate]);
+  }, [flatItems, selectedIdx, navigate, exitDialogOpen]);
 
   const hasIssues = lowStock.length > 0 || expiringSoon.length > 0 || pendingBills.length > 0;
 
@@ -387,6 +474,7 @@ function DashboardPage() {
                     {items.map((item) => {
                       const itemIdx = flatItems.findIndex((x) => x.path === item.path);
                       const isSelected = itemIdx === selectedIdx;
+                      const isExit = item.action === "exit";
                       const Icon = item.icon;
 
                       return (
@@ -397,21 +485,29 @@ function DashboardPage() {
                           aria-label={`${item.title}, hotkey ${item.hotkey}`}
                           onClick={() => {
                             setSelectedIdx(itemIdx);
-                            navigate({ to: item.path });
+                            handleItemSelect(item);
                           }}
                           onMouseEnter={() => setSelectedIdx(itemIdx)}
                           className={`min-h-[58px] rounded-xl p-2.5 sm:p-3 border transition-smooth cursor-pointer flex items-center justify-between text-left outline-none ${
                             isSelected
-                              ? "border-primary bg-primary/10 shadow-soft ring-2 ring-primary/25"
-                              : "border-neutral-300 dark:border-neutral-800 bg-card/75 backdrop-blur-xs hover:border-primary/50 hover:bg-card/95 hover:shadow-soft shadow-xs"
+                              ? isExit
+                                ? "border-rose-500 bg-rose-500/10 shadow-soft ring-2 ring-rose-500/25"
+                                : "border-primary bg-primary/10 shadow-soft ring-2 ring-primary/25"
+                              : isExit
+                                ? "border-neutral-300 dark:border-neutral-800 bg-card/75 backdrop-blur-xs hover:border-rose-500/50 hover:bg-rose-500/5 hover:shadow-soft shadow-xs"
+                                : "border-neutral-300 dark:border-neutral-800 bg-card/75 backdrop-blur-xs hover:border-primary/50 hover:bg-card/95 hover:shadow-soft shadow-xs"
                           }`}
                         >
                           <div className="flex items-center gap-3 min-w-0 pr-2">
                             <div
                               className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border transition-transform duration-200 ${
                                 isSelected
-                                  ? "scale-105 shadow-xs bg-primary text-primary-foreground border-primary"
-                                  : "bg-neutral-100 dark:bg-neutral-900 text-black dark:text-white border-neutral-300 dark:border-neutral-800"
+                                  ? isExit
+                                    ? "scale-105 shadow-xs bg-rose-500 text-white border-rose-500"
+                                    : "scale-105 shadow-xs bg-primary text-primary-foreground border-primary"
+                                  : isExit
+                                    ? "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30"
+                                    : "bg-neutral-100 dark:bg-neutral-900 text-black dark:text-white border-neutral-300 dark:border-neutral-800"
                               }`}
                             >
                               <Icon className="w-4.5 h-4.5" />
@@ -420,7 +516,11 @@ function DashboardPage() {
                               <div className="flex items-center gap-2">
                                 <span
                                   className={`font-bold text-sm leading-tight transition-colors ${
-                                    isSelected ? "text-primary" : "text-black dark:text-white"
+                                    isSelected
+                                      ? isExit
+                                        ? "text-rose-600 dark:text-rose-400"
+                                        : "text-primary"
+                                      : "text-black dark:text-white"
                                   }`}
                                 >
                                   {item.title}
@@ -446,7 +546,9 @@ function DashboardPage() {
                             <kbd
                               className={`inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 rounded font-mono font-bold text-xs border transition-colors ${
                                 isSelected
-                                  ? "bg-primary text-primary-foreground border-primary shadow-xs"
+                                  ? isExit
+                                    ? "bg-rose-500 text-white border-rose-500 shadow-xs"
+                                    : "bg-primary text-primary-foreground border-primary shadow-xs"
                                   : "bg-neutral-100 dark:bg-neutral-800 text-black dark:text-white border-neutral-300 dark:border-neutral-700"
                               }`}
                             >
@@ -682,6 +784,71 @@ function DashboardPage() {
           <span className="font-medium text-foreground">MediStock ERP · Ready</span>
         </div>
       </footer>
+
+      <Dialog
+        open={exitDialogOpen}
+        onOpenChange={(open) => {
+          setExitDialogOpen(open);
+          if (!open) setExitBlocked(false);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <LogOut className="h-5 w-5 text-rose-500" />
+              {exitBlocked ? "Close Tab to Exit" : "Exit MediStock?"}
+            </DialogTitle>
+            <DialogDescription>
+              {exitBlocked
+                ? "Your browser prevented this page from closing automatically. Press Ctrl + W (or Cmd + W on Mac / Alt + F4 for app window) to close it."
+                : "This will close the MediStock app window or current page."}
+            </DialogDescription>
+          </DialogHeader>
+
+          {exitBlocked && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
+              Tip: When MediStock is opened as an installed Chrome app window, clicking{" "}
+              <span className="font-semibold">Exit</span> closes the window directly.
+            </div>
+          )}
+
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setExitDialogOpen(false);
+                setExitBlocked(false);
+              }}
+            >
+              Cancel
+            </Button>
+            {exitBlocked ? (
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={() => {
+                  setExitDialogOpen(false);
+                  void logout();
+                }}
+              >
+                <LogOut className="h-4 w-4 mr-1.5" />
+                Sign Out
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="destructive"
+                autoFocus
+                onClick={confirmExitApp}
+              >
+                <LogOut className="h-4 w-4 mr-1.5" />
+                Exit
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
