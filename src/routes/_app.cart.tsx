@@ -280,6 +280,9 @@ function CartPage() {
   const gstNoInputRef = useRef<HTMLInputElement>(null);
   const addressInputRef = useRef<HTMLInputElement>(null);
   const partyDropdownRef = useRef<HTMLDivElement>(null);
+  const discountPctInputRef = useRef<HTMLInputElement>(null);
+  const discountFlatInputRef = useRef<HTMLInputElement>(null);
+  const savePaymentBtnRef = useRef<HTMLButtonElement>(null);
 
   const handleNewBill = () => {
     setBillDate(formatToDDMMYY());
@@ -874,19 +877,32 @@ function CartPage() {
       }
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (entryMatches.length > 0 && entryMatches[entryActiveIdx]) {
-        const p = entryMatches[entryActiveIdx];
-        const hasStock = p.stock > 0 || (p.batches && p.batches.some((b) => b && (b.stock ?? 0) > 0));
-        if (hasStock) {
-          handleAddProduct(p);
-        } else {
-          toast.warning(`${p.name} is out of stock`);
+      if (entryQuery.trim()) {
+        if (entryMatches.length > 0 && entryMatches[entryActiveIdx]) {
+          const p = entryMatches[entryActiveIdx];
+          const hasStock = p.stock > 0 || (p.batches && p.batches.some((b) => b && (b.stock ?? 0) > 0));
+          if (hasStock) {
+            handleAddProduct(p);
+          } else {
+            toast.warning(`${p.name} is out of stock`);
+          }
         }
+      } else if (hasCustomer && cart.items.length > 0) {
+        setEntryDropdownOpen(false);
+        discountPctInputRef.current?.focus();
+        discountPctInputRef.current?.select();
       }
     } else if (e.key === "Escape") {
       e.preventDefault();
+      e.stopPropagation();
+      if (entryDropdownOpen && entryMatches.length > 0) {
+        setEntryDropdownOpen(false);
+        setEntryQuery("");
+        return;
+      }
       setEntryDropdownOpen(false);
       setEntryQuery("");
+      navigate({ to: "/dashboard" });
     }
   };
 
@@ -2696,6 +2712,7 @@ function CartPage() {
                     %
                   </span>
                   <input
+                    ref={discountPctInputRef}
                     type="text"
                     inputMode="decimal"
                     placeholder="0"
@@ -2706,13 +2723,15 @@ function CartPage() {
                     }}
                     onBlur={() => {
                       setDiscountPctFocused(false);
-                      const parsed = parseFloat(discountPctInput);
-                      if (!isNaN(parsed) && parsed > 0) {
-                        setDiscountPctInput(String(parsed));
-                        cart.setDiscountValue(parsed);
-                      } else {
-                        setDiscountPctInput("");
-                        cart.setDiscountValue(0);
+                      if (cart.discountType === "percentage") {
+                        const parsed = parseFloat(discountPctInput);
+                        if (!isNaN(parsed) && parsed > 0) {
+                          setDiscountPctInput(String(parsed));
+                          cart.setDiscountValue(parsed);
+                        } else {
+                          setDiscountPctInput("");
+                          cart.setDiscountValue(0);
+                        }
                       }
                     }}
                     onChange={(e) => {
@@ -2722,6 +2741,25 @@ function CartPage() {
                         cart.setDiscountType("percentage");
                         const num = val === "" || val === "." ? 0 : parseFloat(val);
                         cart.setDiscountValue(isNaN(num) ? 0 : num);
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "ArrowRight") {
+                        const { selectionStart, selectionEnd, value } = e.currentTarget;
+                        const allSelected = selectionStart === 0 && selectionEnd === value.length;
+                        if (
+                          value === "" ||
+                          allSelected ||
+                          (selectionStart === value.length && selectionEnd === value.length)
+                        ) {
+                          e.preventDefault();
+                          discountFlatInputRef.current?.focus();
+                          discountFlatInputRef.current?.select();
+                        }
+                      } else if (e.key === "Enter") {
+                        e.preventDefault();
+                        savePaymentBtnRef.current?.focus();
+                        savePaymentBtnRef.current?.scrollIntoView({ block: "nearest" });
                       }
                     }}
                     className={cn(
@@ -2749,6 +2787,7 @@ function CartPage() {
                     ₹
                   </span>
                   <input
+                    ref={discountFlatInputRef}
                     type="text"
                     inputMode="decimal"
                     placeholder="0.00"
@@ -2759,13 +2798,15 @@ function CartPage() {
                     }}
                     onBlur={() => {
                       setDiscountFlatFocused(false);
-                      const parsed = parseFloat(discountFlatInput);
-                      if (!isNaN(parsed) && parsed > 0) {
-                        setDiscountFlatInput(String(parsed));
-                        cart.setDiscountValue(parsed);
-                      } else {
-                        setDiscountFlatInput("");
-                        cart.setDiscountValue(0);
+                      if (cart.discountType === "flat") {
+                        const parsed = parseFloat(discountFlatInput);
+                        if (!isNaN(parsed) && parsed > 0) {
+                          setDiscountFlatInput(String(parsed));
+                          cart.setDiscountValue(parsed);
+                        } else {
+                          setDiscountFlatInput("");
+                          cart.setDiscountValue(0);
+                        }
                       }
                     }}
                     onChange={(e) => {
@@ -2775,6 +2816,25 @@ function CartPage() {
                         cart.setDiscountType("flat");
                         const num = val === "" || val === "." ? 0 : parseFloat(val);
                         cart.setDiscountValue(isNaN(num) ? 0 : num);
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "ArrowLeft") {
+                        const { selectionStart, selectionEnd, value } = e.currentTarget;
+                        const allSelected = selectionStart === 0 && selectionEnd === value.length;
+                        if (
+                          value === "" ||
+                          allSelected ||
+                          (selectionStart === 0 && selectionEnd === 0)
+                        ) {
+                          e.preventDefault();
+                          discountPctInputRef.current?.focus();
+                          discountPctInputRef.current?.select();
+                        }
+                      } else if (e.key === "Enter") {
+                        e.preventDefault();
+                        savePaymentBtnRef.current?.focus();
+                        savePaymentBtnRef.current?.scrollIntoView({ block: "nearest" });
                       }
                     }}
                     className={cn(
@@ -2858,16 +2918,17 @@ function CartPage() {
 
             {/* Save & Payment Button */}
             <button
+              ref={savePaymentBtnRef}
               type="button"
               disabled={cart.items.length === 0 || submitting || rxBlocked}
               onClick={handleOpenCheckout}
               id="cart-checkout-btn"
               title="Save & Payment (Ctrl+S / End / F9)"
               className={cn(
-                "w-full font-bold py-2 px-3 rounded shadow-sm transition-colors flex items-center justify-center gap-1.5 text-xs",
+                "w-full font-bold py-2 px-3 rounded shadow-sm transition-colors flex items-center justify-center gap-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-emerald-500 dark:focus:ring-offset-slate-900",
                 cart.items.length === 0 || submitting || rxBlocked
                   ? "bg-muted text-muted-foreground cursor-not-allowed opacity-60"
-                  : "bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white cursor-pointer",
+                  : "bg-emerald-600 hover:bg-emerald-700 focus:bg-emerald-700 active:bg-emerald-800 text-white cursor-pointer",
               )}
             >
               <span>Save & Payment</span>
