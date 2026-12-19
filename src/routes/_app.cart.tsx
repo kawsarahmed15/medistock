@@ -503,9 +503,11 @@ function CartPage() {
 
       // ── Item list navigation (only when not typing, no modal open) ──────
       if (
+        e.defaultPrevented ||
         isTyping ||
         addOpenRef.current ||
         customerOpenRef.current ||
+        checkoutOpenRef.current ||
         deleteTargetRef.current !== null
       )
         return;
@@ -2756,6 +2758,17 @@ function CartPage() {
                           discountFlatInputRef.current?.focus();
                           discountFlatInputRef.current?.select();
                         }
+                      } else if (e.key === "ArrowLeft") {
+                        const { selectionStart, selectionEnd, value } = e.currentTarget;
+                        const allSelected = selectionStart === 0 && selectionEnd === value.length;
+                        if (
+                          value === "" ||
+                          allSelected ||
+                          (selectionStart === 0 && selectionEnd === 0)
+                        ) {
+                          e.preventDefault();
+                          entryInputRef.current?.focus();
+                        }
                       } else if (e.key === "Enter") {
                         e.preventDefault();
                         savePaymentBtnRef.current?.focus();
@@ -2922,6 +2935,18 @@ function CartPage() {
               type="button"
               disabled={cart.items.length === 0 || submitting || rxBlocked}
               onClick={handleOpenCheckout}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  discountPctInputRef.current?.focus();
+                  discountPctInputRef.current?.select();
+                } else if (e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  entryInputRef.current?.focus();
+                }
+              }}
               id="cart-checkout-btn"
               title="Save & Payment (Ctrl+S / End / F9)"
               className={cn(
@@ -4530,6 +4555,8 @@ function CheckoutFlowDialog({
 }) {
   const cart = useCart();
   const [cashReceived, setCashReceived] = useState<string>("");
+  const [cashInputFocused, setCashInputFocused] = useState(false);
+  const [cashBtnFocused, setCashBtnFocused] = useState(false);
   const [savedCustomers, setSavedCustomers] = useState<SavedCustomer[]>([]);
   const [custSearch, setCustSearch] = useState("");
   const [showPicker, setShowPicker] = useState(false);
@@ -4542,6 +4569,14 @@ function CheckoutFlowDialog({
     gstin: "",
     notes: "",
   });
+
+  const cashBtnRef = useRef<HTMLButtonElement>(null);
+  const onlineBtnRef = useRef<HTMLButtonElement>(null);
+  const creditBtnRef = useRef<HTMLButtonElement>(null);
+  const cashInputRef = useRef<HTMLInputElement>(null);
+  const proceedBtnRef = useRef<HTMLButtonElement>(null);
+  const backToPaymentBtnRef = useRef<HTMLButtonElement>(null);
+  const confirmBillBtnRef = useRef<HTMLButtonElement>(null);
 
   const pharmacyName = session?.pharmacyName || "MediStock Pharmacy";
   const pharmacyAddress = session?.pharmacyAddress || "";
@@ -4575,6 +4610,87 @@ function CheckoutFlowDialog({
     cart.customer.name.trim().toLowerCase() === "walkin";
 
   const hasRegisteredCustomer = !isWalkIn && Boolean(cart.customer.name?.trim());
+
+  const focusPaymentMethod = (
+    method: "cash" | "online" | "credit",
+    options?: { openPickerIfNeeded?: boolean; notifyCredit?: boolean },
+  ) => {
+    const openPickerIfNeeded = options?.openPickerIfNeeded ?? false;
+    const notifyCredit = options?.notifyCredit ?? true;
+
+    if (method === "cash") {
+      cart.setPaymentMethod("cash");
+      cart.setAdvanceAmount(0);
+      setCashInputFocused(true);
+      setTimeout(() => {
+        cashInputRef.current?.focus();
+        cashInputRef.current?.select();
+      }, 0);
+    } else if (method === "online") {
+      cart.setPaymentMethod("online");
+      cart.setAdvanceAmount(0);
+      setCashInputFocused(false);
+      setTimeout(() => {
+        onlineBtnRef.current?.focus();
+      }, 0);
+    } else {
+      setCashInputFocused(false);
+      cart.setPaymentMethod("credit");
+      if (!hasRegisteredCustomer || !cart.customer.phone?.trim()) {
+        if (notifyCredit) {
+          toast.info("Credit bills require registered party details.", {
+            description: "Please enter customer name and phone.",
+          });
+        }
+        if (openPickerIfNeeded) {
+          setShowPicker(true);
+          return;
+        }
+      }
+      setTimeout(() => {
+        creditBtnRef.current?.focus();
+      }, 0);
+    }
+  };
+
+  useEffect(() => {
+    if (!open) {
+      setCashInputFocused(false);
+      setCashBtnFocused(false);
+      return;
+    }
+
+    if (step === "payment" && !showPicker && !showAddCustomer) {
+      const t = setTimeout(() => {
+        const currentMethod =
+          cart.paymentMethod === "online" || cart.paymentMethod === "credit"
+            ? cart.paymentMethod
+            : "cash";
+        if (currentMethod === "cash") {
+          setCashInputFocused(true);
+          cashInputRef.current?.focus();
+          cashInputRef.current?.select();
+        } else if (currentMethod === "online") {
+          setCashInputFocused(false);
+          onlineBtnRef.current?.focus();
+        } else {
+          setCashInputFocused(false);
+          creditBtnRef.current?.focus();
+        }
+      }, 40);
+      return () => clearTimeout(t);
+    }
+
+    if (step === "preview") {
+      setCashInputFocused(false);
+      setCashBtnFocused(false);
+      const t = setTimeout(() => {
+        confirmBillBtnRef.current?.focus();
+        confirmBillBtnRef.current?.scrollIntoView({ block: "nearest" });
+      }, 40);
+      return () => clearTimeout(t);
+    }
+  }, [open, step]);
 
   const matchedCustomers = useMemo(() => {
     const q = custSearch.trim().toLowerCase();
@@ -4709,6 +4825,9 @@ function CheckoutFlowDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+        }}
         className={cn(
           "max-h-[92vh] overflow-y-auto transition-all",
           step === "preview" ? "sm:max-w-4xl" : "sm:max-w-2xl",
@@ -4976,16 +5095,32 @@ function CheckoutFlowDialog({
               </Label>
               <div className="grid grid-cols-3 gap-3">
                 <button
+                  ref={cashBtnRef}
                   type="button"
-                  onClick={() => {
-                    cart.setPaymentMethod("cash");
-                    cart.setAdvanceAmount(0);
+                  onClick={() => focusPaymentMethod("cash")}
+                  onFocus={() => setCashBtnFocused(true)}
+                  onBlur={() => setCashBtnFocused(false)}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowRight") {
+                      e.preventDefault();
+                      focusPaymentMethod("online");
+                    } else if (e.key === "ArrowLeft") {
+                      e.preventDefault();
+                      focusPaymentMethod("credit");
+                    } else if (e.key === "Enter") {
+                      e.preventDefault();
+                      proceedBtnRef.current?.focus();
+                      proceedBtnRef.current?.scrollIntoView({ block: "nearest" });
+                    }
                   }}
                   className={cn(
-                    "flex flex-col items-center justify-center gap-1.5 p-3.5 rounded-lg border-2 text-sm font-semibold transition-all",
+                    "flex flex-col items-center justify-center gap-1.5 p-3.5 rounded-lg border-2 text-sm font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 dark:focus:ring-offset-slate-900",
                     cart.paymentMethod === "cash"
                       ? "border-primary bg-primary/10 text-primary shadow-sm"
                       : "border-border hover:bg-muted/50 text-foreground",
+                    cart.paymentMethod === "cash" &&
+                      (cashInputFocused || cashBtnFocused) &&
+                      "ring-2 ring-primary ring-offset-2 dark:ring-offset-slate-900",
                   )}
                 >
                   <Banknote className="h-6 w-6" />
@@ -4993,13 +5128,24 @@ function CheckoutFlowDialog({
                 </button>
 
                 <button
+                  ref={onlineBtnRef}
                   type="button"
-                  onClick={() => {
-                    cart.setPaymentMethod("online");
-                    cart.setAdvanceAmount(0);
+                  onClick={() => focusPaymentMethod("online")}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowRight") {
+                      e.preventDefault();
+                      focusPaymentMethod("credit");
+                    } else if (e.key === "ArrowLeft") {
+                      e.preventDefault();
+                      focusPaymentMethod("cash");
+                    } else if (e.key === "Enter") {
+                      e.preventDefault();
+                      proceedBtnRef.current?.focus();
+                      proceedBtnRef.current?.scrollIntoView({ block: "nearest" });
+                    }
                   }}
                   className={cn(
-                    "flex flex-col items-center justify-center gap-1.5 p-3.5 rounded-lg border-2 text-sm font-semibold transition-all",
+                    "flex flex-col items-center justify-center gap-1.5 p-3.5 rounded-lg border-2 text-sm font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 dark:focus:ring-offset-slate-900",
                     cart.paymentMethod === "online"
                       ? "border-primary bg-primary/10 text-primary shadow-sm"
                       : "border-border hover:bg-muted/50 text-foreground",
@@ -5010,18 +5156,24 @@ function CheckoutFlowDialog({
                 </button>
 
                 <button
+                  ref={creditBtnRef}
                   type="button"
-                  onClick={() => {
-                    if (!hasRegisteredCustomer || !cart.customer.phone?.trim()) {
-                      toast.info("Credit bills require registered party details.", {
-                        description: "Please enter customer name and phone.",
-                      });
-                      setShowPicker(true);
+                  onClick={() => focusPaymentMethod("credit", { openPickerIfNeeded: true })}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowRight") {
+                      e.preventDefault();
+                      focusPaymentMethod("cash");
+                    } else if (e.key === "ArrowLeft") {
+                      e.preventDefault();
+                      focusPaymentMethod("online");
+                    } else if (e.key === "Enter") {
+                      e.preventDefault();
+                      proceedBtnRef.current?.focus();
+                      proceedBtnRef.current?.scrollIntoView({ block: "nearest" });
                     }
-                    cart.setPaymentMethod("credit");
                   }}
                   className={cn(
-                    "flex flex-col items-center justify-center gap-1.5 p-3.5 rounded-lg border-2 text-sm font-semibold transition-all",
+                    "flex flex-col items-center justify-center gap-1.5 p-3.5 rounded-lg border-2 text-sm font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 dark:focus:ring-offset-slate-900",
                     cart.paymentMethod === "credit"
                       ? "border-primary bg-primary/10 text-primary shadow-sm"
                       : "border-border hover:bg-muted/50 text-foreground",
@@ -5043,14 +5195,32 @@ function CheckoutFlowDialog({
                           ₹
                         </span>
                         <Input
+                          ref={cashInputRef}
                           type="number"
                           step="0.01"
                           min="0"
                           value={cashReceived}
+                          onFocus={(e) => {
+                            setCashInputFocused(true);
+                            e.target.select();
+                          }}
+                          onBlur={() => setCashInputFocused(false)}
+                          onKeyDown={(e) => {
+                            if (e.key === "ArrowRight") {
+                              e.preventDefault();
+                              focusPaymentMethod("online");
+                            } else if (e.key === "ArrowLeft") {
+                              e.preventDefault();
+                              focusPaymentMethod("credit");
+                            } else if (e.key === "Enter") {
+                              e.preventDefault();
+                              proceedBtnRef.current?.focus();
+                              proceedBtnRef.current?.scrollIntoView({ block: "nearest" });
+                            }
+                          }}
                           onChange={(e) => setCashReceived(e.target.value)}
-                          className="pl-8 text-base font-bold font-mono h-10"
+                          className="pl-8 text-base font-bold font-mono h-10 focus-visible:ring-2 focus-visible:ring-primary"
                           placeholder="0.00"
-                          autoFocus
                         />
                       </div>
                     </div>
@@ -5229,7 +5399,30 @@ function CheckoutFlowDialog({
               <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
                 Cancel
               </Button>
-              <Button type="button" onClick={handleProceedToPreview} className="shadow-soft">
+              <Button
+                ref={proceedBtnRef}
+                type="button"
+                onClick={handleProceedToPreview}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "ArrowUp" ||
+                    e.key === "ArrowDown" ||
+                    e.key === "ArrowLeft" ||
+                    e.key === "ArrowRight"
+                  ) {
+                    e.preventDefault();
+                    const currentMethod =
+                      cart.paymentMethod === "online" || cart.paymentMethod === "credit"
+                        ? cart.paymentMethod
+                        : "cash";
+                    focusPaymentMethod(currentMethod, {
+                      openPickerIfNeeded: false,
+                      notifyCredit: false,
+                    });
+                  }
+                }}
+                className="shadow-soft focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 dark:focus:ring-offset-slate-900"
+              >
                 Proceed to Preview <ArrowRight className="h-4 w-4 ml-1.5" />
               </Button>
             </DialogFooter>
@@ -5468,18 +5661,35 @@ function CheckoutFlowDialog({
             {/* Preview Dialog Actions */}
             <DialogFooter className="border-t pt-3 flex items-center justify-between sm:justify-between w-full">
               <Button
+                ref={backToPaymentBtnRef}
                 type="button"
                 variant="outline"
                 onClick={() => setStep("payment")}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowRight") {
+                    e.preventDefault();
+                    confirmBillBtnRef.current?.focus();
+                    confirmBillBtnRef.current?.scrollIntoView({ block: "nearest" });
+                  }
+                }}
                 disabled={submitting}
+                className="focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 dark:focus:ring-offset-slate-900"
               >
                 <ArrowLeft className="h-4 w-4 mr-1.5" /> Back to Payment
               </Button>
               <Button
+                ref={confirmBillBtnRef}
                 type="button"
                 onClick={() => void onConfirmBill()}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowLeft") {
+                    e.preventDefault();
+                    backToPaymentBtnRef.current?.focus();
+                    backToPaymentBtnRef.current?.scrollIntoView({ block: "nearest" });
+                  }
+                }}
                 disabled={submitting}
-                className="shadow-soft bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                className="shadow-soft bg-emerald-600 hover:bg-emerald-700 focus:bg-emerald-700 text-white font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 dark:focus:ring-offset-slate-900"
               >
                 {submitting ? "Generating Bill…" : "✓ Confirm & Generate Bill"}
               </Button>
