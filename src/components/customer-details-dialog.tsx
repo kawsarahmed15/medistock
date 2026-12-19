@@ -106,13 +106,14 @@ export function CustomerDetailsDialog({ open, onOpenChange }: Props) {
 
   // Handle typing name: if an exact match is typed or pasted, populate details
   const handleNameChange = (val: string) => {
-    const trimmed = val.trim().toLowerCase();
+    const upper = val.toUpperCase();
+    const trimmed = upper.trim().toLowerCase();
     const exactMatch = trimmed ? saved.find((c) => c.name.toLowerCase() === trimmed) : null;
     
     setForm((prev) => {
       if (exactMatch) {
         return {
-          name: val,
+          name: upper,
           phone: exactMatch.phone || prev.phone,
           address: exactMatch.address || prev.address,
           drugLicNo: exactMatch.drugLicNo || prev.drugLicNo,
@@ -120,7 +121,7 @@ export function CustomerDetailsDialog({ open, onOpenChange }: Props) {
           notes: exactMatch.notes || prev.notes,
         };
       }
-      return { ...prev, name: val };
+      return { ...prev, name: upper };
     });
   };
 
@@ -329,8 +330,9 @@ export function CustomerDetailsDialog({ open, onOpenChange }: Props) {
               onBlur={() => setTimeout(() => setNameFocused(false), 200)}
               onChange={(e) => handleNameChange(e.target.value)}
               onKeyDown={handleNameKeyDown}
-              placeholder="e.g. Asha Verma"
+              placeholder="e.g. ASHA VERMA"
               autoComplete="off"
+              className="uppercase"
             />
             {nameFocused && nameMatches.length > 0 && (
               <div className="absolute z-10 w-full bg-popover border rounded-md shadow-md mt-1 top-[calc(100%+4px)] overflow-hidden">

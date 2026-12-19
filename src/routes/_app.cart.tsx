@@ -267,7 +267,10 @@ function CartPage() {
   const addOpenRef = useRef(addOpen);
   const customerOpenRef = useRef(customerOpen);
   const checkoutOpenRef = useRef(checkoutOpen);
+  const draftsOpenRef = useRef(draftsOpen);
   const deleteTargetRef = useRef(deleteTarget);
+  const saleBatchProductRef = useRef(saleBatchProduct);
+  const focusedCellRef = useRef<{ row: number; col: number } | null>(null);
   const cartRef = useRef(cart);
   const checkoutRef = useRef<() => void>();
   const newBillRef = useRef<() => void>();
@@ -304,7 +307,9 @@ function CartPage() {
     addOpenRef.current = addOpen;
     customerOpenRef.current = customerOpen;
     checkoutOpenRef.current = checkoutOpen;
+    draftsOpenRef.current = draftsOpen;
     deleteTargetRef.current = deleteTarget;
+    saleBatchProductRef.current = saleBatchProduct;
     cartRef.current = cart;
     checkoutRef.current = handleOpenCheckout;
     newBillRef.current = handleNewBill;
@@ -408,11 +413,11 @@ function CartPage() {
       if (cart.customer.name?.trim() && !isWalkIn) {
         setSavedCustomers((prev) => {
           const cNameTrim = cart.customer.name.trim().toLowerCase();
-          const cPhoneTrim = (cart.customer.phone || "").trim();
+          const cPhoneDigits = extractPhoneDigits(cart.customer.phone);
           const existingIdx = prev.findIndex(
             (c) =>
               c.name.trim().toLowerCase() === cNameTrim ||
-              (c.phone && cPhoneTrim && c.phone.trim() === cPhoneTrim)
+              (cPhoneDigits && extractPhoneDigits(c.phone) === cPhoneDigits)
           );
           const newCust: SavedCustomer = {
             name: cart.customer.name.trim(),
@@ -457,12 +462,19 @@ function CartPage() {
   // ── Cart keyboard handler — registered once, reads live values via refs ──────
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
+      const targetEl = e.target as HTMLElement | null;
+      const activeEl = document.activeElement as HTMLElement | null;
+      const tag = targetEl?.tagName;
+      const activeTag = activeEl?.tagName;
       const isTyping =
         tag === "INPUT" ||
         tag === "TEXTAREA" ||
         tag === "SELECT" ||
-        (e.target as HTMLElement)?.isContentEditable;
+        Boolean(targetEl?.isContentEditable) ||
+        activeTag === "INPUT" ||
+        activeTag === "TEXTAREA" ||
+        activeTag === "SELECT" ||
+        Boolean(activeEl?.isContentEditable);
 
       // Alt+B → Browse & Add Item (always)
       if (e.altKey && e.key.toLowerCase() === "b") {
@@ -508,12 +520,52 @@ function CartPage() {
         addOpenRef.current ||
         customerOpenRef.current ||
         checkoutOpenRef.current ||
-        deleteTargetRef.current !== null
+        draftsOpenRef.current ||
+        deleteTargetRef.current !== null ||
+        saleBatchProductRef.current !== null ||
+        Boolean(document.querySelector("[role='dialog']"))
       )
         return;
 
       const items = cartRef.current.items;
-      if (items.length === 0) return;
+      const isGridCellFocused =
+        focusedCellRef.current !== null || tag === "TD" || activeTag === "TD";
+      const isButtonOrLink =
+        tag === "BUTTON" || tag === "A" || activeTag === "BUTTON" || activeTag === "A";
+
+      // If focus was disturbed by mouse click onto a non-input area (e.g. body/background),
+      // redirect key presses back to the "Type medicine name" input.
+      if (
+        !isGridCellFocused &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        e.key.length === 1 &&
+        !(isButtonOrLink && e.key === " ")
+      ) {
+        entryInputRef.current?.focus();
+        return;
+      }
+
+      if (items.length === 0) {
+        if (
+          !isGridCellFocused &&
+          !e.ctrlKey &&
+          !e.metaKey &&
+          !e.altKey &&
+          (e.key === "ArrowDown" ||
+            e.key === "ArrowUp" ||
+            e.key === "ArrowLeft" ||
+            e.key === "ArrowRight" ||
+            (e.key === "Enter" && !isButtonOrLink) ||
+            e.key === "Backspace" ||
+            e.key === "Delete")
+        ) {
+          e.preventDefault();
+          entryInputRef.current?.focus();
+        }
+        return;
+      }
 
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -559,10 +611,30 @@ function CartPage() {
 
       // Delete / Backspace: open delete confirm for selected row
       if (e.key === "Delete" || e.key === "Backspace") {
-        if (idx < 0) return;
+        if (idx < 0) {
+          if (!isGridCellFocused && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.preventDefault();
+            entryInputRef.current?.focus();
+          }
+          return;
+        }
         e.preventDefault();
         const item = items[idx];
         if (item) setDeleteTarget(item.product.id);
+        return;
+      }
+
+      // Other navigation keys (Left/Right/Enter) when focus is disturbed on non-editable area
+      if (
+        !isGridCellFocused &&
+        !isButtonOrLink &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Enter")
+      ) {
+        e.preventDefault();
+        entryInputRef.current?.focus();
         return;
       }
     };
@@ -718,6 +790,9 @@ function CartPage() {
       e.preventDefault();
       if (rowIdx > 0) {
         focusCell(rowIdx - 1, colIdx);
+      } else if (colIdx === 0) {
+        partyInputRef.current?.focus();
+        partyInputRef.current?.select();
       }
     } else if (e.key === "Delete") {
       const item = cart.items[rowIdx];
@@ -876,6 +951,10 @@ function CartPage() {
       } else if (cart.items.length > 0) {
         e.preventDefault();
         focusCell(cart.items.length - 1, 4); // Focus Qty of last row
+      } else {
+        e.preventDefault();
+        partyInputRef.current?.focus();
+        partyInputRef.current?.select();
       }
     } else if (e.key === "Enter") {
       e.preventDefault();
@@ -945,6 +1024,9 @@ function CartPage() {
   const [addressFocused, setAddressFocused] = useState(false);
   const [entryFocused, setEntryFocused] = useState(false);
   const [focusedCell, setFocusedCell] = useState<{ row: number; col: number } | null>(null);
+  useEffect(() => {
+    focusedCellRef.current = focusedCell;
+  }, [focusedCell]);
   const [discountPctFocused, setDiscountPctFocused] = useState(false);
   const [discountFlatFocused, setDiscountFlatFocused] = useState(false);
   const [discountPctInput, setDiscountPctInput] = useState<string>("");
@@ -976,11 +1058,24 @@ function CartPage() {
       .slice(0, 8);
   }, [savedCustomers, cart.customer.name]);
 
+  const shouldJumpOnArrow = (
+    input: HTMLInputElement,
+    direction: "left" | "right",
+  ) => {
+    const { selectionStart, selectionEnd, value } = input;
+    if (value === "") return true;
+    if (selectionStart === null || selectionEnd === null) return true;
+    if (selectionStart === 0 && selectionEnd === value.length) return true;
+    return direction === "left"
+      ? selectionStart === 0 && selectionEnd === 0
+      : selectionStart === value.length && selectionEnd === value.length;
+  };
+
   const selectSavedCustomer = (c: SavedCustomer) => {
     cart.setCustomer({
       ...cart.customer,
-      name: c.name,
-      phone: c.phone || "",
+      name: (c.name || "").toUpperCase(),
+      phone: c.phone ? formatPhoneWithCountryCode(c.phone) : "",
       drugLicNo: c.drugLicNo || "",
       gstin: c.gstin || "",
       address: c.address || "",
@@ -1213,6 +1308,11 @@ function CartPage() {
                     setBillDate((prev) => normalizeDateInput(prev));
                     partyInputRef.current?.focus();
                     partyInputRef.current?.select();
+                  } else if (e.key === "ArrowRight" && shouldJumpOnArrow(e.currentTarget, "right")) {
+                    e.preventDefault();
+                    setBillDate((prev) => normalizeDateInput(prev));
+                    partyInputRef.current?.focus();
+                    partyInputRef.current?.select();
                   }
                 }}
                 className={cn(
@@ -1246,7 +1346,18 @@ function CartPage() {
                 placeholder="Party / Customer Name"
                 value={cart.customer.name}
                 onChange={(e) => {
-                  cart.setCustomer({ ...cart.customer, name: e.target.value });
+                  const upper = e.target.value.toUpperCase();
+                  const pos = e.target.selectionStart;
+                  cart.setCustomer({ ...cart.customer, name: upper });
+                  requestAnimationFrame(() => {
+                    if (
+                      pos !== null &&
+                      partyInputRef.current &&
+                      document.activeElement === partyInputRef.current
+                    ) {
+                      partyInputRef.current.setSelectionRange(pos, pos);
+                    }
+                  });
                   setPartyDropdownOpen(true);
                   setPartyActiveIdx(0);
                 }}
@@ -1263,7 +1374,17 @@ function CartPage() {
                   }, 200);
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === "ArrowDown") {
+                  if (e.key === "ArrowLeft" && shouldJumpOnArrow(e.currentTarget, "left")) {
+                    e.preventDefault();
+                    setPartyDropdownOpen(false);
+                    dateInputRef.current?.focus();
+                    dateInputRef.current?.select();
+                  } else if (e.key === "ArrowRight" && shouldJumpOnArrow(e.currentTarget, "right")) {
+                    e.preventDefault();
+                    setPartyDropdownOpen(false);
+                    phoneInputRef.current?.focus();
+                    phoneInputRef.current?.select();
+                  } else if (e.key === "ArrowDown") {
                     if (partyMatches.length > 0) {
                       e.preventDefault();
                       setPartyDropdownOpen(true);
@@ -1285,10 +1406,10 @@ function CartPage() {
 
                     // 2. Check if the typed party name or phone matches any registered/saved customer in data:
                     const qName = (cart.customer.name || "").trim().toLowerCase();
-                    const qPhone = (cart.customer.phone || "").trim();
+                    const qPhone = extractPhoneDigits(cart.customer.phone);
                     const matchedSaved = savedCustomers.find((c) => {
                       const cName = (c.name || "").trim().toLowerCase();
-                      const cPhone = (c.phone || "").trim();
+                      const cPhone = extractPhoneDigits(c.phone);
                       return (qName && cName === qName) || (qPhone && cPhone === qPhone);
                     });
 
@@ -1338,7 +1459,7 @@ function CartPage() {
                   }
                 }}
                 className={cn(
-                  "font-medium rounded px-2 py-0.5 outline-none transition-colors",
+                  "font-medium rounded px-2 py-0.5 outline-none transition-colors uppercase",
                   customerFocused
                     ? "!bg-primary !border-primary !text-primary-foreground placeholder:!text-primary-foreground/70"
                     : "text-foreground bg-muted/40 border border-border",
@@ -1433,34 +1554,85 @@ function CartPage() {
             </div>
 
             {/* 3. Mobile No. */}
-            <div className="flex flex-col w-32 shrink-0">
+            <div className="flex flex-col w-36 shrink-0">
               <span className="text-[10px] uppercase font-bold text-muted-foreground">
                 Mobile No.
               </span>
-              <input
-                ref={phoneInputRef}
-                type="tel"
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="Mobile No"
-                value={cart.customer.phone}
-                onChange={(e) => cart.setCustomer({ ...cart.customer, phone: e.target.value })}
-                onFocus={() => setPhoneFocused(true)}
-                onBlur={() => setPhoneFocused(false)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    dlNoInputRef.current?.focus();
-                    dlNoInputRef.current?.select();
-                  }
-                }}
+              <div
                 className={cn(
-                  "font-mono rounded px-2 py-0.5 outline-none transition-colors",
+                  "flex items-center rounded border overflow-hidden transition-colors",
                   phoneFocused
-                    ? "!bg-primary !border-primary !text-primary-foreground placeholder:!text-primary-foreground/70"
-                    : "text-foreground bg-muted/40 border border-border",
+                    ? "!bg-primary !border-primary !text-primary-foreground"
+                    : "text-foreground bg-muted/40 border-border",
                 )}
-              />
+              >
+                <span
+                  className={cn(
+                    "inline-flex items-center px-1.5 py-0.5 font-mono font-bold text-[11px] select-none pointer-events-none border-r shrink-0",
+                    phoneFocused
+                      ? "bg-primary-foreground/15 text-primary-foreground border-primary-foreground/30"
+                      : "bg-muted text-muted-foreground border-border",
+                  )}
+                >
+                  +91
+                </span>
+                <input
+                  ref={phoneInputRef}
+                  type="tel"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={10}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="9876543210"
+                  value={extractPhoneDigits(cart.customer.phone)}
+                  onChange={(e) => {
+                    const digits = extractPhoneDigits(e.target.value);
+                    cart.setCustomer({
+                      ...cart.customer,
+                      phone: formatPhoneWithCountryCode(digits),
+                    });
+                  }}
+                  onPaste={(e) => {
+                    e.preventDefault();
+                    const pasted = e.clipboardData.getData("text");
+                    const digits = extractPhoneDigits(pasted);
+                    cart.setCustomer({
+                      ...cart.customer,
+                      phone: formatPhoneWithCountryCode(digits),
+                    });
+                  }}
+                  onFocus={() => setPhoneFocused(true)}
+                  onBlur={() => setPhoneFocused(false)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      dlNoInputRef.current?.focus();
+                      dlNoInputRef.current?.select();
+                    } else if (
+                      e.key === "ArrowLeft" &&
+                      shouldJumpOnArrow(e.currentTarget, "left")
+                    ) {
+                      e.preventDefault();
+                      partyInputRef.current?.focus();
+                      partyInputRef.current?.select();
+                    } else if (
+                      e.key === "ArrowRight" &&
+                      shouldJumpOnArrow(e.currentTarget, "right")
+                    ) {
+                      e.preventDefault();
+                      dlNoInputRef.current?.focus();
+                      dlNoInputRef.current?.select();
+                    }
+                  }}
+                  className={cn(
+                    "w-full min-w-0 font-mono px-1.5 py-0.5 bg-transparent outline-none",
+                    phoneFocused
+                      ? "!text-primary-foreground placeholder:!text-primary-foreground/70"
+                      : "text-foreground",
+                  )}
+                />
+              </div>
             </div>
 
             {/* 4. Customer DL No. (Replaces Prescribing Doctor) */}
@@ -1483,8 +1655,22 @@ function CartPage() {
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    addressInputRef.current?.focus();
-                    addressInputRef.current?.select();
+                    gstNoInputRef.current?.focus();
+                    gstNoInputRef.current?.select();
+                  } else if (
+                    e.key === "ArrowLeft" &&
+                    shouldJumpOnArrow(e.currentTarget, "left")
+                  ) {
+                    e.preventDefault();
+                    phoneInputRef.current?.focus();
+                    phoneInputRef.current?.select();
+                  } else if (
+                    e.key === "ArrowRight" &&
+                    shouldJumpOnArrow(e.currentTarget, "right")
+                  ) {
+                    e.preventDefault();
+                    gstNoInputRef.current?.focus();
+                    gstNoInputRef.current?.select();
                   }
                 }}
                 className={cn(
@@ -1518,6 +1704,20 @@ function CartPage() {
                     e.preventDefault();
                     addressInputRef.current?.focus();
                     addressInputRef.current?.select();
+                  } else if (
+                    e.key === "ArrowLeft" &&
+                    shouldJumpOnArrow(e.currentTarget, "left")
+                  ) {
+                    e.preventDefault();
+                    dlNoInputRef.current?.focus();
+                    dlNoInputRef.current?.select();
+                  } else if (
+                    e.key === "ArrowRight" &&
+                    shouldJumpOnArrow(e.currentTarget, "right")
+                  ) {
+                    e.preventDefault();
+                    addressInputRef.current?.focus();
+                    addressInputRef.current?.select();
                   }
                 }}
                 className={cn(
@@ -1548,6 +1748,19 @@ function CartPage() {
                 onBlur={() => setAddressFocused(false)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
+                    e.preventDefault();
+                    entryInputRef.current?.focus();
+                  } else if (
+                    e.key === "ArrowLeft" &&
+                    shouldJumpOnArrow(e.currentTarget, "left")
+                  ) {
+                    e.preventDefault();
+                    gstNoInputRef.current?.focus();
+                    gstNoInputRef.current?.select();
+                  } else if (
+                    e.key === "ArrowRight" &&
+                    shouldJumpOnArrow(e.currentTarget, "right")
+                  ) {
                     e.preventDefault();
                     entryInputRef.current?.focus();
                   }
@@ -5014,9 +5227,11 @@ function CheckoutFlowDialog({
                       <Label className="text-[11px]">Party Name *</Label>
                       <Input
                         value={newCustForm.name}
-                        onChange={(e) => setNewCustForm({ ...newCustForm, name: e.target.value })}
+                        onChange={(e) =>
+                          setNewCustForm({ ...newCustForm, name: e.target.value.toUpperCase() })
+                        }
                         required
-                        className="h-7 text-xs"
+                        className="h-7 text-xs uppercase"
                       />
                     </div>
                     <div>
