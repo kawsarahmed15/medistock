@@ -3405,8 +3405,19 @@ function CartPage() {
         productId={deleteTarget}
         items={cart.items}
         onConfirm={(id) => {
+          const deletedIdx = cart.items.findIndex((i) => i.product.id === id);
+          const prevLen = cart.items.length;
+          const targetRow = prevLen > 1 ? (deletedIdx > 0 ? deletedIdx - 1 : 0) : -1;
           cart.remove(id);
           setDeleteTarget(null);
+          setSelectedIdx(targetRow);
+          setTimeout(() => {
+            if (prevLen <= 1) {
+              entryInputRef.current?.focus();
+            } else {
+              focusCell(targetRow, 0);
+            }
+          }, 60);
         }}
         onCancel={() => setDeleteTarget(null)}
       />
@@ -3430,10 +3441,12 @@ function CartDeleteConfirm({
   const open = productId !== null;
   const item = items.find((i) => i.product.id === productId);
   const confirmBtnRef = useRef<HTMLButtonElement>(null);
+  const didConfirmRef = useRef(false);
 
-  // Auto-focus the confirm button so Enter key works immediately
+  // Reset confirm flag whenever the dialog opens
   useEffect(() => {
     if (open) {
+      didConfirmRef.current = false;
       setTimeout(() => confirmBtnRef.current?.focus(), 50);
     }
   }, [open]);
@@ -3444,7 +3457,10 @@ function CartDeleteConfirm({
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Enter") {
         e.preventDefault();
-        if (productId) onConfirm(productId);
+        if (productId) {
+          didConfirmRef.current = true;
+          onConfirm(productId);
+        }
       } else if (e.key === "Escape") {
         e.preventDefault();
         onCancel();
@@ -3456,7 +3472,15 @@ function CartDeleteConfirm({
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onCancel()}>
-      <DialogContent className="max-w-sm">
+      <DialogContent
+        className="max-w-sm"
+        onCloseAutoFocus={(e) => {
+          if (didConfirmRef.current) {
+            e.preventDefault();
+            didConfirmRef.current = false;
+          }
+        }}
+      >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-destructive">
             <Trash2 className="h-5 w-5" />
@@ -3489,7 +3513,12 @@ function CartDeleteConfirm({
           <Button
             ref={confirmBtnRef}
             variant="destructive"
-            onClick={() => productId && onConfirm(productId)}
+            onClick={() => {
+              if (productId) {
+                didConfirmRef.current = true;
+                onConfirm(productId);
+              }
+            }}
             className="gap-2"
           >
             <Trash2 className="h-4 w-4" />
