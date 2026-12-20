@@ -41,6 +41,7 @@ import {
   billsStore,
   productsStore,
   customersStore,
+  type Bill,
   type Product,
   type Customer as SavedCustomer,
 } from "@/lib/storage";
@@ -57,6 +58,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CustomerDetailsDialog } from "@/components/customer-details-dialog";
 import { DraftBillsDialog } from "@/components/draft-bills-dialog";
+import { SaleVoucherView } from "@/components/sale-voucher-view";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { SkuScanner } from "@/components/sku-scanner";
@@ -179,6 +181,11 @@ function CartPage() {
   const [submitting, setSubmitting] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [draftsOpen, setDraftsOpen] = useState(false);
+  const [generatedBill, setGeneratedBill] = useState<Bill | null>(null);
+  const generatedBillRef = useRef<Bill | null>(null);
+  useEffect(() => {
+    generatedBillRef.current = generatedBill;
+  }, [generatedBill]);
   const browseButtonRef = useRef<HTMLButtonElement>(null);
   const [productList, setProductList] = useState<Product[]>([]);
   const [showCostPrice, setShowCostPrice] = useState(false);
@@ -445,7 +452,18 @@ function CartPage() {
 
       setCheckoutOpen(false);
       cart.clear({ removeDraft: true });
-      navigate({ to: "/bills/$id", params: { id: bill.id } });
+      generatedBillRef.current = bill;
+      setGeneratedBill(bill);
+      billsStore
+        .get(bill.id)
+        .then((fresh) => {
+          if (fresh && generatedBillRef.current?.id === bill.id) {
+            setGeneratedBill(fresh);
+          }
+        })
+        .catch(() => {
+          // Keep showing the newly created bill copy returned by POST /bills
+        });
     } catch (e: any) {
       const msg = (e as Error).message || "Failed to generate bill";
       toast.error(msg);
@@ -475,6 +493,9 @@ function CartPage() {
         activeTag === "TEXTAREA" ||
         activeTag === "SELECT" ||
         Boolean(activeEl?.isContentEditable);
+
+      // Ignore cart shortcuts while the post-sale voucher modal is open
+      if (generatedBillRef.current) return;
 
       // Alt+B → Browse & Add Item (always)
       if (e.altKey && e.key.toLowerCase() === "b") {
@@ -3399,6 +3420,25 @@ function CartPage() {
         isRetailer={isRetailer}
         session={session}
       />
+
+      {generatedBill && (
+        <SaleVoucherView
+          bill={generatedBill}
+          mode="modal"
+          onClose={() => {
+            generatedBillRef.current = null;
+            setGeneratedBill(null);
+            requestAnimationFrame(() => {
+              entryInputRef.current?.focus();
+            });
+          }}
+          onBillUpdated={(updated) => {
+            if (updated) {
+              setGeneratedBill(updated);
+            }
+          }}
+        />
+      )}
 
       {/* Delete confirmation dialog */}
       <CartDeleteConfirm
