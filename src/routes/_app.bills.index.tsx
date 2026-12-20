@@ -26,6 +26,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useCart, type DraftBill } from "@/lib/cart-context";
 import { usePersistentSearch } from "@/lib/use-persistent-search";
 import { DraftBillsDialog } from "@/components/draft-bills-dialog";
+import { SaleVoucherView } from "@/components/sale-voucher-view";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -102,6 +103,9 @@ function BillsPage() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const restoredFocusRef = useRef(false);
 
+  const [selectedVoucherBill, setSelectedVoucherBill] = useState<Bill | null>(null);
+  const selectedVoucherIdRef = useRef<string | null>(null);
+
   const openBillDetails = (b: Bill, idx?: number) => {
     try {
       sessionStorage.setItem(LAST_FOCUSED_BILL_KEY, b.id);
@@ -111,7 +115,27 @@ function BillsPage() {
     if (typeof idx === "number") {
       setFocusedIdx(idx);
     }
-    routerNavigate({ to: "/bills/$id", params: { id: b.id } });
+    selectedVoucherIdRef.current = b.id;
+    setSelectedVoucherBill(b);
+    billsStore
+      .get(b.id)
+      .then((fresh) => {
+        if (fresh && selectedVoucherIdRef.current === b.id) {
+          setSelectedVoucherBill(fresh);
+        }
+      })
+      .catch(() => {
+        // Keep displaying the list row bill copy if refresh fails
+      });
+  };
+
+  const closeBillDetails = () => {
+    const idxToFocus = focusedIdx;
+    selectedVoucherIdRef.current = null;
+    setSelectedVoucherBill(null);
+    requestAnimationFrame(() => {
+      rowRefs.current[idxToFocus]?.focus();
+    });
   };
 
   // Sale Return Dialog State
@@ -525,7 +549,7 @@ function BillsPage() {
         (tgt.tagName === "INPUT" || tgt.tagName === "TEXTAREA" || tgt.isContentEditable) &&
         !isSearchBox;
 
-      if (isOtherField || isReturnDialogOpen) {
+      if (isOtherField || isReturnDialogOpen || Boolean(selectedVoucherBill)) {
         return;
       }
       if (filtered.length === 0) return;
@@ -562,7 +586,7 @@ function BillsPage() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [filtered, focusedIdx, routerNavigate, isReturnDialogOpen]);
+  }, [filtered, focusedIdx, routerNavigate, isReturnDialogOpen, selectedVoucherBill]);
 
   if (loading && bills.length === 0) return <TableSkeleton cols={7} />;
 
@@ -1413,6 +1437,20 @@ function BillsPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      {selectedVoucherBill && (
+        <SaleVoucherView
+          bill={selectedVoucherBill}
+          mode="modal"
+          onClose={closeBillDetails}
+          onBillUpdated={(updated) => {
+            if (updated) {
+              setSelectedVoucherBill(updated);
+            }
+            loadBills();
+          }}
+        />
+      )}
 
       <DraftBillsDialog open={draftsOpen} onOpenChange={setDraftsOpen} />
     </div>
