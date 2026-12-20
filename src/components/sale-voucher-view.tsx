@@ -143,9 +143,34 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
   // Focus close button on mount for modal mode so keyboard users can immediately press Esc / Enter
   useEffect(() => {
     if (mode !== "modal") return;
-    const t = setTimeout(() => closeBtnRef.current?.focus(), 40);
+    const t = setTimeout(() => closeBtnRef.current?.focus(), 0);
     return () => clearTimeout(t);
   }, [mode, bill.id]);
+
+  // Lock background scrolling (including AppShell's #main-content-wrapper) while modal is open
+  useEffect(() => {
+    if (mode !== "modal") return;
+    const body = document.body;
+    const html = document.documentElement;
+    const main = document.getElementById("main-content-wrapper");
+    const prevBodyOverflow = body.style.overflow;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevMainOverflow = main ? main.style.overflow : "";
+
+    body.style.overflow = "hidden";
+    html.style.overflow = "hidden";
+    if (main) {
+      main.style.overflow = "hidden";
+    }
+
+    return () => {
+      body.style.overflow = prevBodyOverflow;
+      html.style.overflow = prevHtmlOverflow;
+      if (main) {
+        main.style.overflow = prevMainOverflow;
+      }
+    };
+  }, [mode]);
 
   const pharmacyName = bill.pharmacyName || session?.pharmacyName || "MediStock Pharmacy";
   const pharmacyAddress = bill.pharmacyAddress || session?.pharmacyAddress || "";
@@ -348,34 +373,26 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
     );
   };
 
-  const renderPrintControls = (darkHeader = false) => (
+  const renderPrintControls = () => (
     <div className="flex items-center shadow-xs rounded-md">
       <Button
-        variant={darkHeader ? "secondary" : "outline"}
+        variant="outline"
         size="sm"
         onClick={() => void handleCustomPrint()}
-        className={
-          darkHeader
-            ? "h-7 px-2.5 text-xs rounded-r-none border-r border-slate-600 bg-slate-700 hover:bg-slate-600 text-white font-semibold"
-            : "h-7 px-2.5 text-xs rounded-r-none border-r-0 bg-slate-800 hover:bg-slate-700 text-white border-slate-800 font-semibold"
-        }
+        className="h-7 px-2.5 text-xs rounded-r-none border-r-0 font-medium"
       >
-        <Printer className="h-3.5 w-3.5 mr-1.5" />
-        <span>Print</span>
-        <kbd className="ml-1.5 hidden sm:inline-block bg-slate-900/50 text-[10px] px-1 py-0.2 rounded text-slate-200 font-mono">
+        <Printer className="h-3.5 w-3.5 mr-1.5 text-primary" />
+        <span>Print Bill</span>
+        <kbd className="ml-1.5 hidden sm:inline-block bg-muted border border-border text-[10px] px-1 py-0.2 rounded text-muted-foreground font-mono">
           Alt+P
         </kbd>
       </Button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
-            variant={darkHeader ? "secondary" : "outline"}
+            variant="outline"
             size="sm"
-            className={
-              darkHeader
-                ? "h-7 rounded-l-none px-1.5 bg-slate-700 hover:bg-slate-600 text-white border-0"
-                : "h-7 rounded-l-none px-1.5 bg-slate-800 hover:bg-slate-700 text-white border-slate-800 border-l border-slate-600"
-            }
+            className="h-7 rounded-l-none px-1.5"
             title="Print formats and options"
           >
             <ChevronDown className="h-3.5 w-3.5" />
@@ -805,70 +822,83 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
     </div>
   );
 
-  // Compact Voucher Card matching pharma.teklin.in/#/sale-book
+  // Compact Voucher Card matching MediStock's Bill UI design
   const compactVoucherCard = (
     <div
       className={
         mode === "modal"
-          ? "bg-white dark:bg-card border border-slate-300 dark:border-border rounded-lg shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden ring-1 ring-slate-900/10 print:hidden"
-          : "bg-white dark:bg-card border border-slate-300 dark:border-border rounded-lg shadow-lg w-full flex flex-col overflow-hidden print:hidden"
+          ? "bg-card text-card-foreground border border-border rounded-xl shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden print:hidden"
+          : "bg-card text-card-foreground border border-border rounded-xl shadow-lg w-full flex flex-col overflow-hidden print:hidden"
       }
       role={mode === "modal" ? "dialog" : undefined}
       aria-modal={mode === "modal" ? "true" : undefined}
       aria-label={`Sale Voucher Details ${bill.number}`}
       onClick={(e) => e.stopPropagation()}
     >
-      {/* Dark Slate Header Bar */}
-      <div className="bg-slate-800 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-          <span className="font-mono font-black text-sm bg-blue-600 px-2.5 py-0.5 rounded text-white shadow-xs tracking-wide">
-            {bill.number}
-          </span>
-          <span className="text-xs font-semibold text-slate-300">
-            {isReturn ? "Sale Return Details & Item Breakdown" : "Sale Voucher Details & Item Breakdown"}
-          </span>
-          {bill.status === "pending" && (
-            <span className="bg-amber-500 text-white text-[10px] font-black px-2 py-0.5 rounded uppercase tracking-wider">
-              Pending
-            </span>
-          )}
-          {bill.status === "rejected" && (
-            <span className="bg-rose-500 text-white text-[10px] font-black px-2 py-0.5 rounded uppercase tracking-wider">
-              Rejected
-            </span>
-          )}
-          {bill.hasReturns && (
-            <span className="bg-amber-500 text-white text-[10px] font-black px-2 py-0.5 rounded uppercase tracking-wider">
-              Return Applied
-            </span>
-          )}
-          {isReturn && (
-            <span className="bg-amber-500 text-white text-[10px] font-black px-2 py-0.5 rounded uppercase tracking-wider">
-              Returned
-            </span>
-          )}
+      {/* Header Bar matching Bill UI */}
+      <div className="bg-card border-b-2 border-primary px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
+          <div className="h-9 w-9 rounded-lg bg-gradient-primary flex items-center justify-center text-primary-foreground shrink-0">
+            <Pill className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-extrabold font-mono text-lg text-primary tracking-wide leading-tight">
+                {bill.number}
+              </span>
+              {bill.status === "pending" && (
+                <span className="bg-amber-500 text-white text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wide">
+                  Pending
+                </span>
+              )}
+              {bill.status === "rejected" && (
+                <span className="bg-rose-500 text-white text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wide">
+                  Rejected
+                </span>
+              )}
+              {bill.hasReturns && (
+                <span className="bg-amber-600 text-white text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wide">
+                  Return Modified
+                </span>
+              )}
+              {isReturn && (
+                <span className="bg-amber-600 text-white text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wide">
+                  Sale Return
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] font-medium text-muted-foreground leading-tight mt-0.5">
+              {isReturn ? "Sale Return Details & Item Breakdown" : "Sale Voucher Details & Item Breakdown"}
+              {pharmacyName ? ` • ${pharmacyName}` : ""}
+            </p>
+          </div>
         </div>
         <button
           ref={closeBtnRef}
           type="button"
           onClick={onClose}
-          className="text-slate-300 hover:text-white text-xs font-bold px-2.5 py-1 rounded bg-slate-700 hover:bg-slate-600 cursor-pointer focus:ring-2 focus:ring-blue-400 focus:outline-none inline-flex items-center gap-1"
+          className="text-foreground hover:text-primary text-xs font-semibold px-2.5 py-1.5 rounded-md border border-border bg-muted/30 hover:bg-muted cursor-pointer focus:ring-2 focus:ring-primary focus:outline-none inline-flex items-center gap-1.5"
           title="Press Esc or Enter to close"
         >
           <X className="h-3.5 w-3.5" />
-          <span>{mode === "modal" ? "Close [Esc]" : "Back [Esc]"}</span>
+          <span>{mode === "modal" ? "Close" : "Back"}</span>
+          <kbd className="hidden sm:inline-flex items-center rounded border border-border bg-background px-1 py-0.5 text-[10px] font-semibold text-muted-foreground">
+            Esc
+          </kbd>
         </button>
       </div>
 
-      {/* Compact Status Banners */}
+      {/* Compact Status Banners matching Bill UI */}
       {bill.status === "completed" && bill.approvedBy && (
-        <div className="bg-emerald-500/10 border-b border-emerald-500/20 px-4 py-2 text-emerald-900 dark:text-emerald-200 flex items-center justify-between gap-2 text-xs shrink-0">
+        <div className="bg-emerald-500/10 border-b border-emerald-500/30 px-4 sm:px-5 py-2 text-emerald-900 dark:text-emerald-200 flex items-center justify-between gap-2 text-xs shrink-0">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
             <span>
-              <strong className="text-emerald-800 dark:text-emerald-300">Approved &amp; Confirmed</strong>{" "}
-              by {bill.approvedBy}
-              {bill.approvedAt ? ` on ${new Date(bill.approvedAt).toLocaleString()}` : ""}
+              <strong className="text-emerald-800 dark:text-emerald-300">Sale Approved &amp; Confirmed</strong>{" "}
+              <span className="text-muted-foreground">
+                by {bill.approvedBy}
+                {bill.approvedAt ? ` on ${new Date(bill.approvedAt).toLocaleString()}` : ""}
+              </span>
             </span>
           </div>
           <span className="text-[10px] bg-emerald-600 text-white px-2 py-0.5 rounded-full font-bold uppercase tracking-wider">
@@ -878,36 +908,42 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
       )}
 
       {bill.status === "pending" && (
-        <div className="bg-amber-500/10 border-b border-amber-500/20 px-4 py-2 text-amber-900 dark:text-amber-200 flex items-start gap-2 text-xs shrink-0">
+        <div className="bg-amber-500/10 border-b border-amber-500/30 px-4 sm:px-5 py-2 text-amber-900 dark:text-amber-200 flex items-start gap-2 text-xs shrink-0">
           <Clock className="h-4 w-4 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
           <span>
             <strong>Pending Admin Confirmation:</strong>{" "}
-            {isEmployee
-              ? `Created by you (${bill.createdByName || bill.cashier || "Staff"}). Stock & accounting update after admin approval.`
-              : `Created by "${bill.createdByName || bill.cashier || "Staff"}". Approve below before stock is deducted.`}
+            <span className="text-muted-foreground">
+              {isEmployee
+                ? `Created by you (${bill.createdByName || bill.cashier || "Staff"}). Stock & accounting update after admin approval.`
+                : `Created by "${bill.createdByName || bill.cashier || "Staff"}". Approve below before stock is deducted.`}
+            </span>
           </span>
         </div>
       )}
 
       {bill.status === "rejected" && (
-        <div className="bg-rose-500/10 border-b border-rose-500/20 px-4 py-2 text-rose-900 dark:text-rose-200 flex items-center gap-2 text-xs shrink-0">
+        <div className="bg-rose-500/10 border-b border-rose-500/30 px-4 sm:px-5 py-2 text-rose-900 dark:text-rose-200 flex items-center gap-2 text-xs shrink-0">
           <XCircle className="h-4 w-4 text-rose-600 dark:text-rose-400 shrink-0" />
           <span>
-            <strong>Bill Rejected</strong>
-            {bill.approvedBy ? ` by ${bill.approvedBy}` : ""}. No stock was deducted.
+            <strong>Bill Rejected</strong>{" "}
+            <span className="text-muted-foreground">
+              {bill.approvedBy ? `by ${bill.approvedBy}. ` : ""}No stock was deducted.
+            </span>
           </span>
         </div>
       )}
 
       {bill.hasReturns && (
-        <div className="bg-amber-500/10 border-b border-amber-500/20 px-4 py-2 text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+        <div className="bg-amber-500/10 border-b border-amber-500/30 px-4 sm:px-5 py-2 text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
             <span>
-              <strong>Sale Return Applied</strong>{" "}
+              <strong className="text-amber-800 dark:text-amber-300">Sale Return Applied</strong>{" "}
               {bill.returns?.length ? `(${bill.returns.map((r: any) => r.number).join(", ")})` : ""}{" "}
-              — Adjusted from ₹{bill.originalTotal != null ? bill.originalTotal.toFixed(2) : bill.total.toFixed(2)} to ₹{bill.total.toFixed(2)}{" "}
-              (Returned: -₹{Math.abs(bill.returnedTotal || 0).toFixed(2)})
+              <span className="text-muted-foreground">
+                — Adjusted from ₹{bill.originalTotal != null ? bill.originalTotal.toFixed(2) : bill.total.toFixed(2)} to ₹{bill.total.toFixed(2)}{" "}
+                (Returned: -₹{Math.abs(bill.returnedTotal || 0).toFixed(2)})
+              </span>
             </span>
           </div>
           {bill.returns && bill.returns.length > 0 && (
@@ -930,12 +966,14 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
         </div>
       )}
 
-      {/* 4-Column Metadata Strip */}
-      <div className="p-3.5 bg-slate-50 dark:bg-muted/30 border-b border-slate-200 dark:border-border grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs shrink-0">
+      {/* 4-Column Metadata Strip matching Bill UI box */}
+      <div className="p-3.5 sm:px-5 bg-muted/20 border-b border-border grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs shrink-0">
         <div className="flex flex-col">
-          <span className="text-[10px] uppercase font-bold text-slate-400">Date &amp; Time</span>
-          <span className="font-mono font-bold text-slate-800 dark:text-foreground">
-            {new Date(bill.createdAt).toLocaleDateString("en-IN")}{" "}
+          <span className="text-[10px] uppercase font-semibold text-primary">Date &amp; Time</span>
+          <span className="font-mono font-semibold text-foreground mt-0.5">
+            {new Date(bill.createdAt).toLocaleDateString("en-IN")}
+          </span>
+          <span className="font-mono text-[11px] text-muted-foreground">
             {new Date(bill.createdAt).toLocaleTimeString("en-IN", {
               hour: "2-digit",
               minute: "2-digit",
@@ -943,14 +981,14 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
           </span>
         </div>
 
-        <div className="flex flex-col min-w-0">
+        <div className="flex flex-col min-w-0 sm:border-l sm:border-border sm:pl-3">
           <div className="flex items-center gap-1.5">
-            <span className="text-[10px] uppercase font-bold text-slate-400">Customer / Party</span>
+            <span className="text-[10px] uppercase font-semibold text-primary">Customer Details</span>
             {!isEmployee && (
               <button
                 type="button"
                 onClick={handleOpenCustomerEdit}
-                className="text-[10px] text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                className="text-[10px] text-muted-foreground hover:text-primary inline-flex items-center gap-0.5 cursor-pointer"
                 title="Edit customer details"
               >
                 <Pencil className="h-2.5 w-2.5" />
@@ -958,187 +996,193 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
               </button>
             )}
           </div>
-          <span className="font-bold text-slate-900 dark:text-foreground truncate">
+          <span className="font-bold uppercase text-foreground truncate mt-0.5">
             {bill.customerName || "Walk-in Customer"}
           </span>
           {bill.customerPhone && (
-            <span className="font-mono text-[11px] text-slate-500 inline-flex items-center gap-1 truncate">
+            <span className="font-mono text-[11px] text-muted-foreground inline-flex items-center gap-1 truncate">
               <Phone className="h-2.5 w-2.5 shrink-0" />
               {bill.customerPhone}
             </span>
           )}
           {bill.customerDrugLicNo && (
-            <span className="font-mono text-[10px] text-slate-500 uppercase truncate">
-              D.L.: {bill.customerDrugLicNo}
+            <span className="font-mono text-[10px] text-muted-foreground uppercase truncate">
+              D.L.No.: <span className="text-foreground font-semibold">{bill.customerDrugLicNo}</span>
             </span>
           )}
         </div>
 
-        <div className="flex flex-col min-w-0">
-          <span className="text-[10px] uppercase font-bold text-slate-400">Cashier / Staff</span>
-          <span className="font-bold text-slate-800 dark:text-foreground truncate">
+        <div className="flex flex-col min-w-0 sm:border-l sm:border-border sm:pl-3">
+          <span className="text-[10px] uppercase font-semibold text-primary">Cashier / Staff</span>
+          <span className="font-semibold text-foreground truncate mt-0.5">
             {bill.cashier || "Admin"}
           </span>
           {bill.customerGstin && (
-            <span className="font-mono text-[10px] text-slate-500 uppercase truncate">
-              GST: {bill.customerGstin}
+            <span className="font-mono text-[10px] text-muted-foreground uppercase truncate">
+              GSTIN: <span className="text-foreground">{bill.customerGstin}</span>
+            </span>
+          )}
+          {bill.customerAddress && (
+            <span className="text-[10px] text-muted-foreground truncate" title={bill.customerAddress}>
+              {bill.customerAddress}
             </span>
           )}
         </div>
 
-        <div className="flex flex-col min-w-0">
-          <span className="text-[10px] uppercase font-bold text-slate-400">Payment Mode / Type</span>
-          <span className="font-bold text-blue-700 dark:text-blue-400 uppercase truncate">
-            {isReturn ? "RETURN" : bill.paymentMethod}{" "}
-            <span className="text-slate-600 dark:text-muted-foreground font-semibold normal-case">
-              • {isReturn ? "Sale Return" : "Tax Invoice"}
-            </span>
+        <div className="flex flex-col min-w-0 sm:border-l sm:border-border sm:pl-3">
+          <span className="text-[10px] uppercase font-semibold text-primary">Payment &amp; Type</span>
+          <span className="font-semibold text-foreground truncate mt-0.5">
+            {isReturn ? "Sale Return" : "Tax Invoice"}
           </span>
+          {!isReturn && (
+            <span className="text-[11px] text-muted-foreground">
+              Mode:{" "}
+              <span className="uppercase font-semibold text-primary">{bill.paymentMethod}</span>
+            </span>
+          )}
           {bill.customerNotes && (
-            <span className="text-[10px] text-slate-500 italic truncate" title={bill.customerNotes}>
+            <span className="text-[10px] text-muted-foreground italic truncate" title={bill.customerNotes}>
               {bill.customerNotes}
             </span>
           )}
         </div>
       </div>
 
-      {/* Compact Scrollable Items Table */}
-      <div className="flex-1 overflow-auto p-3 min-h-[140px]">
-        <table className="w-full border-collapse text-xs min-w-[680px]">
-          <thead className="bg-slate-100 dark:bg-muted text-[10px] font-bold text-slate-600 dark:text-muted-foreground uppercase tracking-wider sticky top-0 border-b border-slate-200 dark:border-border">
-            <tr>
-              <th className="px-2 py-1.5 text-center w-8">#</th>
-              <th className="px-2 py-1.5 text-left">Medicine Name</th>
-              <th className="px-2 py-1.5 text-center whitespace-nowrap">Pack</th>
-              <th className="px-2 py-1.5 text-center whitespace-nowrap">HSN</th>
-              <th className="px-2 py-1.5 text-center whitespace-nowrap">Batch</th>
-              <th className="px-2 py-1.5 text-center whitespace-nowrap">Exp</th>
-              <th className="px-2 py-1.5 text-center whitespace-nowrap">Qty</th>
-              <th className="px-2 py-1.5 text-right whitespace-nowrap">MRP</th>
-              <th className="px-2 py-1.5 text-right whitespace-nowrap">Rate</th>
-              <th className="px-2 py-1.5 text-center whitespace-nowrap">GST%</th>
-              <th className="px-2 py-1.5 text-right whitespace-nowrap">Amount</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-border font-mono">
-            {bill.items.map((it, idx) => {
-              const lineAmount = it.price * it.qty;
-              const isReturned = it.qty < 0 || it.isReturnItem;
-              return (
-                <tr
-                  key={idx}
-                  className={
-                    isReturned
-                      ? "bg-amber-500/10 hover:bg-amber-500/15"
-                      : "hover:bg-slate-50 dark:hover:bg-muted/40"
-                  }
-                >
-                  <td className="px-2 py-1.5 text-center text-slate-400 font-bold">{idx + 1}</td>
-                  <td className="px-2 py-1.5 text-left font-sans font-bold text-slate-900 dark:text-foreground max-w-[260px]">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span>{it.name}</span>
-                      {isReturned && (
-                        <span className="inline-flex items-center text-[9px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300 bg-amber-500/20 px-1.5 py-0.5 rounded border border-amber-500/30">
-                          {it.returnBillNumber ? `Return: ${it.returnBillNumber}` : "Sale Return"}
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  <td className="px-2 py-1.5 text-center text-slate-500 whitespace-nowrap">
-                    {it.pack ? it.pack.replace(/[*x]/gi, "X") : "-"}
-                  </td>
-                  <td className="px-2 py-1.5 text-center text-slate-600 dark:text-muted-foreground whitespace-nowrap">
-                    {it.sku || "-"}
-                  </td>
-                  <td className="px-2 py-1.5 text-center font-bold text-slate-700 dark:text-foreground uppercase whitespace-nowrap">
-                    {String(it.batch || "-").toUpperCase()}
-                  </td>
-                  <td className="px-2 py-1.5 text-center text-slate-600 dark:text-muted-foreground whitespace-nowrap">
-                    {formatExpiry(it.expiry)}
-                  </td>
-                  <td
-                    className={`px-2 py-1.5 text-center font-bold whitespace-nowrap ${
-                      isReturned ? "text-destructive" : "text-slate-800 dark:text-foreground"
-                    }`}
+      {/* Compact Scrollable Items Table matching Bill UI */}
+      <div className="flex-1 overflow-auto overscroll-contain p-3 sm:px-5 min-h-[140px]">
+        <div className="w-full overflow-x-auto rounded-lg border border-border">
+          <table className="w-full text-xs border-collapse min-w-[680px]">
+            <thead className="bg-muted/50 text-muted-foreground uppercase text-[10px] tracking-wider sticky top-0 border-b border-border">
+              <tr>
+                <th className="py-2.5 px-2 text-center w-8 font-medium">#</th>
+                <th className="py-2.5 px-2 text-left font-medium">Medicine Name</th>
+                <th className="py-2.5 px-2 text-center whitespace-nowrap font-medium">Pack</th>
+                <th className="py-2.5 px-2 text-left whitespace-nowrap font-medium">Batch No</th>
+                <th className="py-2.5 px-2 text-center whitespace-nowrap font-medium">Expiry</th>
+                <th className="py-2.5 px-2 text-left whitespace-nowrap font-medium">HSN</th>
+                <th className="py-2.5 px-2 text-right whitespace-nowrap font-medium">Qty</th>
+                <th className="py-2.5 px-2 text-right whitespace-nowrap font-medium">MRP</th>
+                <th className="py-2.5 px-2 text-center whitespace-nowrap font-medium">GST%</th>
+                <th className="py-2.5 px-2 text-right whitespace-nowrap font-medium">Rate</th>
+                <th className="py-2.5 px-2 text-right whitespace-nowrap font-medium">Amount</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {bill.items.map((it, idx) => {
+                const lineAmount = it.price * it.qty;
+                const isReturned = it.qty < 0 || it.isReturnItem;
+                return (
+                  <tr
+                    key={idx}
+                    className={
+                      isReturned
+                        ? "bg-amber-500/5 dark:bg-amber-500/10"
+                        : "hover:bg-muted/30"
+                    }
                   >
-                    {renderQtyCell(it, Boolean(isReturned))}
-                  </td>
-                  <td className="px-2 py-1.5 text-right text-slate-600 dark:text-muted-foreground whitespace-nowrap">
-                    {it.mrp != null ? it.mrp.toFixed(2) : "-"}
-                  </td>
-                  <td className="px-2 py-1.5 text-right font-medium text-slate-800 dark:text-foreground whitespace-nowrap">
-                    {it.price.toFixed(2)}
-                  </td>
-                  <td className="px-2 py-1.5 text-center text-slate-500 whitespace-nowrap">
-                    {it.taxPercent}%
-                  </td>
-                  <td
-                    className={`px-2 py-1.5 text-right font-black whitespace-nowrap ${
-                      isReturned ? "text-destructive" : "text-slate-900 dark:text-foreground"
-                    }`}
-                  >
-                    {lineAmount.toFixed(2)}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                    <td className="py-2 px-2 text-center text-muted-foreground">{idx + 1}</td>
+                    <td className="py-2 px-2 text-left font-semibold max-w-[260px]">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span>{it.name}</span>
+                        {isReturned && (
+                          <span className="inline-flex items-center text-[9px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300 bg-amber-500/20 px-1.5 py-0.5 rounded border border-amber-500/30">
+                            {it.returnBillNumber ? `Return: ${it.returnBillNumber}` : "Sale Return"}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="py-2 px-2 text-center text-[10px] font-mono text-muted-foreground whitespace-nowrap">
+                      {it.pack ? it.pack.replace(/[*x]/gi, "X") : "-"}
+                    </td>
+                    <td className="py-2 px-2 text-left font-mono text-[10px] uppercase text-muted-foreground whitespace-nowrap">
+                      {String(it.batch || "-").toUpperCase()}
+                    </td>
+                    <td className="py-2 px-2 text-center font-mono text-[10px] text-muted-foreground whitespace-nowrap">
+                      {formatExpiry(it.expiry)}
+                    </td>
+                    <td className="py-2 px-2 text-left font-mono text-[10px] text-muted-foreground whitespace-nowrap">
+                      {it.sku || "-"}
+                    </td>
+                    <td
+                      className={`py-2 px-2 text-right font-medium whitespace-nowrap ${
+                        isReturned ? "text-destructive font-bold" : ""
+                      }`}
+                    >
+                      {renderQtyCell(it, Boolean(isReturned))}
+                    </td>
+                    <td className="py-2 px-2 text-right font-mono text-muted-foreground whitespace-nowrap">
+                      {it.mrp != null ? it.mrp.toFixed(2) : "-"}
+                    </td>
+                    <td className="py-2 px-2 text-center text-muted-foreground whitespace-nowrap">
+                      {it.taxPercent}%
+                    </td>
+                    <td className="py-2 px-2 text-right font-mono whitespace-nowrap">
+                      {it.price.toFixed(2)}
+                    </td>
+                    <td
+                      className={`py-2 px-2 text-right font-mono font-bold whitespace-nowrap ${
+                        isReturned ? "text-destructive" : "text-primary"
+                      }`}
+                    >
+                      {lineAmount.toFixed(2)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </div>
 
-      {/* Compact Inline Summary Strip */}
-      <div className="bg-slate-50 dark:bg-muted/30 border-t border-slate-200 dark:border-border px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600 dark:text-muted-foreground font-mono">
+      {/* Compact Inline Summary Strip matching Bill UI */}
+      <div className="bg-muted/10 border-t border-border px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground font-mono">
           {bill.hasReturns && bill.returnedSubtotal ? (
             <>
               <div>
                 Orig. Gross:{" "}
-                <span className="font-bold text-slate-900 dark:text-foreground">
+                <span className="font-semibold text-foreground">
                   {((bill.originalSubtotal ?? bill.subtotal) + (bill.discount || 0)).toFixed(2)}
                 </span>
               </div>
-              <div className="text-amber-700 dark:text-amber-400">
-                Return: <span className="font-bold">{bill.returnedSubtotal.toFixed(2)}</span>
+              <div className="text-amber-600 dark:text-amber-400 font-medium">
+                Return: <span className="font-semibold">{bill.returnedSubtotal.toFixed(2)}</span>
               </div>
             </>
           ) : (
             <div>
               Gross:{" "}
-              <span className="font-bold text-slate-900 dark:text-foreground">
+              <span className="font-semibold text-foreground">
                 {(bill.subtotal + (bill.discount || 0)).toFixed(2)}
               </span>
             </div>
           )}
           {(bill.discount || 0) > 0 && (
-            <div>
+            <div className="text-success">
               Discount:{" "}
-              <span className="font-bold text-amber-700 dark:text-amber-400">
-                -{bill.discount!.toFixed(2)}
-              </span>
+              <span className="font-medium">-{bill.discount!.toFixed(2)}</span>
             </div>
           )}
           <div>
             Taxable:{" "}
-            <span className="font-bold text-slate-900 dark:text-foreground">
-              {bill.subtotal.toFixed(2)}
-            </span>
+            <span className="font-semibold text-foreground">{bill.subtotal.toFixed(2)}</span>
           </div>
-          <div title={`CGST: ${cgst.toFixed(2)} | SGST: ${sgst.toFixed(2)}`}>
-            GST:{" "}
-            <span className="font-bold text-slate-900 dark:text-foreground">
-              {bill.tax.toFixed(2)}
-            </span>
+          <div>
+            CGST: <span className="font-semibold text-foreground">{cgst.toFixed(2)}</span>
+          </div>
+          <div>
+            SGST: <span className="font-semibold text-foreground">{sgst.toFixed(2)}</span>
           </div>
           {!isReturn && Math.abs(roundOff) >= 0.005 && (
             <div>
-              Round:{" "}
-              <span className="font-bold text-slate-900 dark:text-foreground">
+              Round Off:{" "}
+              <span className="font-semibold text-foreground">
                 {roundOff > 0 ? "+" : ""}
                 {roundOff.toFixed(2)}
               </span>
             </div>
           )}
-          <div className="bg-blue-50 dark:bg-blue-950/50 text-blue-800 dark:text-blue-300 border border-blue-200 dark:border-blue-800 px-2 py-0.5 rounded text-[10px] font-bold font-sans">
+          <div className="bg-primary/10 text-primary border border-primary/20 px-2 py-0.5 rounded text-[10px] font-semibold font-sans">
             {regularItemsCount} item{regularItemsCount === 1 ? "" : "s"} • Qty:{" "}
             {isReturn ? Math.abs(totalQty) : totalQty}
             {totalFree > 0 ? ` (+${totalFree} Free)` : ""}
@@ -1148,19 +1192,19 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
 
         <div className="flex items-center gap-4 font-mono">
           <div className="text-right">
-            <span className="text-[10px] uppercase font-bold text-slate-400 block font-sans">
+            <span className="text-[10px] uppercase font-semibold text-muted-foreground block font-sans">
               Net Payable
             </span>
-            <span className="font-black text-base text-blue-700 dark:text-blue-400">
+            <span className="font-bold text-lg text-primary tracking-wide">
               ₹{netPayable.toFixed(2)}
             </span>
           </div>
           {!isReturn && bill.paymentMethod === "credit" && (
-            <div className="text-right pl-3 border-l border-slate-200 dark:border-border">
-              <span className="text-[10px] uppercase font-bold text-rose-500 block font-sans">
+            <div className="text-right pl-3 border-l border-border">
+              <span className="text-[10px] uppercase font-semibold text-destructive block font-sans">
                 Balance Due
               </span>
-              <span className="font-black text-sm text-rose-700 dark:text-rose-400">
+              <span className="font-bold text-sm text-destructive">
                 ₹{(netPayable - bill.advanceAmount).toFixed(2)}
               </span>
             </div>
@@ -1168,22 +1212,22 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
         </div>
       </div>
 
-      {/* Footer Action Bar */}
-      <div className="bg-slate-100 dark:bg-muted/50 px-4 py-2.5 border-t border-slate-200 dark:border-border flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+      {/* Footer Action Bar matching Bill UI */}
+      <div className="bg-muted/20 px-4 sm:px-5 py-2.5 border-t border-border flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
         <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={() => setShowFullBill(true)}
-            className="h-7 px-2.5 text-xs font-semibold bg-white dark:bg-card border-slate-300 dark:border-border hover:bg-slate-50"
+            className="h-7 px-2.5 text-xs font-medium"
             title="Show full A4 Tax Invoice layout"
           >
-            <Eye className="h-3.5 w-3.5 mr-1.5 text-blue-600 dark:text-blue-400" />
+            <Eye className="h-3.5 w-3.5 mr-1.5 text-primary" />
             Show Full Bill
           </Button>
-          <span className="text-[11px] text-slate-500 hidden sm:inline">
-            Cashier: <strong className="text-slate-700 dark:text-foreground">{bill.cashier || "Admin"}</strong>
+          <span className="text-[11px] text-muted-foreground hidden sm:inline">
+            Cashier: <strong className="text-foreground">{bill.cashier || "Admin"}</strong>
           </span>
         </div>
 
@@ -1211,22 +1255,22 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
               </Button>
             </>
           )}
-          {renderPrintControls(false)}
+          {renderPrintControls()}
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={handleDownload}
-            className="h-7 px-2.5 text-xs font-semibold bg-white dark:bg-card border-slate-300 dark:border-border"
+            className="h-7 px-2.5 text-xs font-medium"
           >
-            <Download className="h-3.5 w-3.5 mr-1" />
+            <Download className="h-3.5 w-3.5 mr-1 text-primary" />
             PDF
           </Button>
           <Button
             type="button"
             size="sm"
             onClick={onClose}
-            className="h-7 px-3 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white"
+            className="h-7 px-3 text-xs font-semibold"
           >
             {mode === "modal" ? "OK / Close (Enter)" : "Back to Bills"}
           </Button>
@@ -1235,12 +1279,12 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
     </div>
   );
 
-  // Expanded Full Bill View (with sticky toolbar to hide back to compact voucher)
+  // Expanded Full Bill View (with sticky toolbar matching Bill UI)
   const expandedFullBillView = (
     <div
       className={
         mode === "modal"
-          ? "bg-slate-100 dark:bg-background border border-slate-300 dark:border-border rounded-lg shadow-2xl max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden ring-1 ring-slate-900/10"
+          ? "bg-background border border-border rounded-xl shadow-2xl max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden"
           : "w-full space-y-4"
       }
       role={mode === "modal" ? "dialog" : undefined}
@@ -1251,21 +1295,24 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
       <div
         className={
           mode === "modal"
-            ? "bg-slate-800 text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0 print:hidden"
-            : "flex flex-wrap items-center justify-between gap-2 print:hidden bg-slate-800 text-white px-4 py-2.5 rounded-lg sticky top-0 z-10 shadow-sm"
+            ? "bg-card text-card-foreground border-b-2 border-primary px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0 print:hidden"
+            : "flex flex-wrap items-center justify-between gap-2 print:hidden bg-card text-card-foreground border border-border border-b-2 border-b-primary px-4 py-2.5 rounded-lg sticky top-0 z-10 shadow-sm"
         }
       >
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           <Button
             type="button"
+            variant="outline"
             size="sm"
             onClick={() => setShowFullBill(false)}
-            className="h-7 px-2.5 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white"
+            className="h-7 px-2.5 text-xs font-medium"
           >
-            <EyeOff className="h-3.5 w-3.5 mr-1.5" />
+            <EyeOff className="h-3.5 w-3.5 mr-1.5 text-primary" />
             Hide Full Bill
           </Button>
-          <span className="font-mono font-bold text-xs text-slate-300">{bill.number}</span>
+          <span className="font-mono font-extrabold text-sm text-primary tracking-wide">
+            {bill.number}
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1274,7 +1321,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
               <Button
                 size="sm"
                 variant="outline"
-                className="h-7 px-2.5 text-xs bg-rose-600/20 text-rose-200 hover:bg-rose-600/40 border-rose-500/40"
+                className="h-7 px-2.5 text-xs text-rose-600 hover:bg-rose-50 border-rose-200 dark:hover:bg-rose-950/30"
                 onClick={() => void handleReject()}
                 disabled={actionLoading}
               >
@@ -1292,13 +1339,12 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
               </Button>
             </>
           )}
-          {renderPrintControls(true)}
+          {renderPrintControls()}
           <Button
             type="button"
             size="sm"
-            variant="secondary"
             onClick={handleDownload}
-            className="h-7 px-2.5 text-xs bg-slate-700 hover:bg-slate-600 text-white border-0"
+            className="h-7 px-2.5 text-xs font-medium"
           >
             <Download className="h-3.5 w-3.5 mr-1" />
             Download PDF
@@ -1307,7 +1353,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
             ref={closeBtnRef}
             type="button"
             onClick={onClose}
-            className="text-slate-300 hover:text-white text-xs font-bold px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 cursor-pointer inline-flex items-center gap-1"
+            className="text-foreground hover:text-primary text-xs font-semibold px-2.5 py-1 rounded-md border border-border bg-muted/30 hover:bg-muted cursor-pointer inline-flex items-center gap-1"
             title="Press Esc to close"
           >
             <X className="h-3.5 w-3.5" />
@@ -1316,7 +1362,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
         </div>
       </div>
 
-      <div className={mode === "modal" ? "flex-1 overflow-y-auto p-3 sm:p-5" : ""}>
+      <div className={mode === "modal" ? "flex-1 overflow-y-auto overscroll-contain p-3 sm:p-5" : ""}>
         {fullInvoiceDocument}
       </div>
     </div>
@@ -1349,7 +1395,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
 
       {mode === "modal" ? (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-2 sm:p-5 animate-fade-in"
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-2 sm:p-5 overflow-hidden overscroll-contain"
           onClick={onClose}
         >
           {showFullBill ? expandedFullBillView : compactVoucherCard}
