@@ -134,6 +134,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
   const [printModalOpen, setPrintModalOpen] = useState(false);
 
   const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const voucherContainerRef = useRef<HTMLDivElement>(null);
 
   // Reset full-bill toggle when switching to a different invoice
   useEffect(() => {
@@ -304,8 +305,91 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
     }
   };
 
-  // Keyboard shortcuts matching PharmaPOS voucher viewer
+  // Keyboard shortcuts & arrow-key button focus navigation (ArrowUp/Down/Left/Right)
   useEffect(() => {
+    const getFocusableButtons = (): HTMLElement[] => {
+      const root = voucherContainerRef.current;
+      if (!root) return [];
+      const nodes = Array.from(
+        root.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), a[href], [role="button"]:not([aria-disabled="true"])',
+        ),
+      );
+      return nodes.filter((el) => {
+        if (el.getAttribute("tabindex") === "-1") return false;
+        const style = window.getComputedStyle(el);
+        if (style.display === "none" || style.visibility === "hidden") return false;
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      });
+    };
+
+    const moveButtonFocus = (direction: "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown") => {
+      const buttons = getFocusableButtons();
+      if (buttons.length === 0) return;
+
+      const active = document.activeElement as HTMLElement | null;
+      const curIdx = active ? buttons.indexOf(active) : -1;
+
+      if (curIdx === -1) {
+        const target =
+          direction === "ArrowLeft" || direction === "ArrowUp"
+            ? buttons[buttons.length - 1]
+            : buttons[0];
+        target?.focus();
+        target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+        return;
+      }
+
+      if (direction === "ArrowRight") {
+        const next = buttons[(curIdx + 1) % buttons.length];
+        next?.focus();
+        next?.scrollIntoView({ block: "nearest", inline: "nearest" });
+        return;
+      }
+
+      if (direction === "ArrowLeft") {
+        const prev = buttons[(curIdx - 1 + buttons.length) % buttons.length];
+        prev?.focus();
+        prev?.scrollIntoView({ block: "nearest", inline: "nearest" });
+        return;
+      }
+
+      // ArrowDown / ArrowUp: prefer spatial row movement; fall back to wrapping DOM order
+      const curRect = buttons[curIdx].getBoundingClientRect();
+      const curCenterX = curRect.left + curRect.width / 2;
+      const curCenterY = curRect.top + curRect.height / 2;
+      const isDown = direction === "ArrowDown";
+
+      let bestEl: HTMLElement | null = null;
+      let bestScore = Infinity;
+
+      for (const el of buttons) {
+        if (el === buttons[curIdx]) continue;
+        const r = el.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        const dy = isDown ? cy - curCenterY : curCenterY - cy;
+        if (dy <= 6) continue;
+        const dx = Math.abs(cx - curCenterX);
+        // Strongly prioritize the nearest vertical row, then closest horizontally
+        const score = dy * 4 + dx;
+        if (score < bestScore) {
+          bestScore = score;
+          bestEl = el;
+        }
+      }
+
+      const target =
+        bestEl ??
+        (isDown
+          ? buttons[(curIdx + 1) % buttons.length]
+          : buttons[(curIdx - 1 + buttons.length) % buttons.length]);
+
+      target?.focus();
+      target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    };
+
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || customerEditOpen || printModalOpen) return;
 
@@ -317,6 +401,26 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
         e.preventDefault();
         e.stopPropagation();
         void handleCustomPrint();
+        return;
+      }
+
+      if (
+        e.key === "ArrowLeft" ||
+        e.key === "ArrowRight" ||
+        e.key === "ArrowUp" ||
+        e.key === "ArrowDown"
+      ) {
+        const tgt = e.target as HTMLElement | null;
+        const isTyping =
+          tgt &&
+          (tgt.tagName === "INPUT" ||
+            tgt.tagName === "TEXTAREA" ||
+            tgt.tagName === "SELECT" ||
+            tgt.isContentEditable);
+        if (isTyping) return;
+        e.preventDefault();
+        e.stopPropagation();
+        moveButtonFocus(e.key);
         return;
       }
 
@@ -379,7 +483,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
         variant="outline"
         size="sm"
         onClick={() => void handleCustomPrint()}
-        className="h-7 px-2.5 text-xs rounded-r-none border-r-0 font-medium"
+        className="h-7 px-2.5 text-xs rounded-r-none border-r-0 font-medium focus:ring-2 focus:ring-primary focus:ring-offset-1 focus:outline-none focus:z-10"
       >
         <Printer className="h-3.5 w-3.5 mr-1.5 text-primary" />
         <span>Print Bill</span>
@@ -392,7 +496,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
           <Button
             variant="outline"
             size="sm"
-            className="h-7 rounded-l-none px-1.5"
+            className="h-7 rounded-l-none px-1.5 focus:ring-2 focus:ring-primary focus:ring-offset-1 focus:outline-none focus:z-10"
             title="Print formats and options"
           >
             <ChevronDown className="h-3.5 w-3.5" />
@@ -825,6 +929,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
   // Compact Voucher Card matching MediStock's Bill UI design
   const compactVoucherCard = (
     <div
+      ref={voucherContainerRef}
       className={
         mode === "modal"
           ? "bg-card text-card-foreground border border-border rounded-xl shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden print:hidden"
@@ -988,7 +1093,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
               <button
                 type="button"
                 onClick={handleOpenCustomerEdit}
-                className="text-[10px] text-muted-foreground hover:text-primary inline-flex items-center gap-0.5 cursor-pointer"
+                className="text-[10px] text-muted-foreground hover:text-primary inline-flex items-center gap-0.5 cursor-pointer rounded px-1 focus:ring-2 focus:ring-primary focus:ring-offset-1 focus:outline-none"
                 title="Edit customer details"
               >
                 <Pencil className="h-2.5 w-2.5" />
@@ -1220,7 +1325,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
             variant="outline"
             size="sm"
             onClick={() => setShowFullBill(true)}
-            className="h-7 px-2.5 text-xs font-medium"
+            className="h-7 px-2.5 text-xs font-medium focus:ring-2 focus:ring-primary focus:ring-offset-1 focus:outline-none"
             title="Show full A4 Tax Invoice layout"
           >
             <Eye className="h-3.5 w-3.5 mr-1.5 text-primary" />
@@ -1237,7 +1342,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
               <Button
                 size="sm"
                 variant="outline"
-                className="h-7 px-2.5 text-xs text-rose-600 hover:bg-rose-50 border-rose-200 dark:hover:bg-rose-950/30"
+                className="h-7 px-2.5 text-xs text-rose-600 hover:bg-rose-50 border-rose-200 dark:hover:bg-rose-950/30 focus:ring-2 focus:ring-primary focus:ring-offset-1 focus:outline-none"
                 onClick={() => void handleReject()}
                 disabled={actionLoading}
               >
@@ -1246,7 +1351,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
               </Button>
               <Button
                 size="sm"
-                className="h-7 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
+                className="h-7 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs focus:ring-2 focus:ring-primary focus:ring-offset-1 focus:outline-none"
                 onClick={() => void handleApprove()}
                 disabled={actionLoading}
               >
@@ -1261,7 +1366,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
             variant="outline"
             size="sm"
             onClick={handleDownload}
-            className="h-7 px-2.5 text-xs font-medium"
+            className="h-7 px-2.5 text-xs font-medium focus:ring-2 focus:ring-primary focus:ring-offset-1 focus:outline-none"
           >
             <Download className="h-3.5 w-3.5 mr-1 text-primary" />
             PDF
@@ -1270,7 +1375,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
             type="button"
             size="sm"
             onClick={onClose}
-            className="h-7 px-3 text-xs font-semibold"
+            className="h-7 px-3 text-xs font-semibold focus:ring-2 focus:ring-primary focus:ring-offset-1 focus:outline-none"
           >
             {mode === "modal" ? "OK / Close (Enter)" : "Back to Bills"}
           </Button>
@@ -1282,6 +1387,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
   // Expanded Full Bill View (with sticky toolbar matching Bill UI)
   const expandedFullBillView = (
     <div
+      ref={voucherContainerRef}
       className={
         mode === "modal"
           ? "bg-background border border-border rounded-xl shadow-2xl max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden"
@@ -1305,7 +1411,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
             variant="outline"
             size="sm"
             onClick={() => setShowFullBill(false)}
-            className="h-7 px-2.5 text-xs font-medium"
+            className="h-7 px-2.5 text-xs font-medium focus:ring-2 focus:ring-primary focus:ring-offset-1 focus:outline-none"
           >
             <EyeOff className="h-3.5 w-3.5 mr-1.5 text-primary" />
             Hide Full Bill
@@ -1321,7 +1427,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
               <Button
                 size="sm"
                 variant="outline"
-                className="h-7 px-2.5 text-xs text-rose-600 hover:bg-rose-50 border-rose-200 dark:hover:bg-rose-950/30"
+                className="h-7 px-2.5 text-xs text-rose-600 hover:bg-rose-50 border-rose-200 dark:hover:bg-rose-950/30 focus:ring-2 focus:ring-primary focus:ring-offset-1 focus:outline-none"
                 onClick={() => void handleReject()}
                 disabled={actionLoading}
               >
@@ -1330,7 +1436,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
               </Button>
               <Button
                 size="sm"
-                className="h-7 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                className="h-7 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white focus:ring-2 focus:ring-primary focus:ring-offset-1 focus:outline-none"
                 onClick={() => void handleApprove()}
                 disabled={actionLoading}
               >
@@ -1344,7 +1450,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
             type="button"
             size="sm"
             onClick={handleDownload}
-            className="h-7 px-2.5 text-xs font-medium"
+            className="h-7 px-2.5 text-xs font-medium focus:ring-2 focus:ring-primary focus:ring-offset-1 focus:outline-none"
           >
             <Download className="h-3.5 w-3.5 mr-1" />
             Download PDF
@@ -1353,7 +1459,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
             ref={closeBtnRef}
             type="button"
             onClick={onClose}
-            className="text-foreground hover:text-primary text-xs font-semibold px-2.5 py-1 rounded-md border border-border bg-muted/30 hover:bg-muted cursor-pointer inline-flex items-center gap-1"
+            className="text-foreground hover:text-primary text-xs font-semibold px-2.5 py-1 rounded-md border border-border bg-muted/30 hover:bg-muted cursor-pointer inline-flex items-center gap-1 focus:ring-2 focus:ring-primary focus:ring-offset-1 focus:outline-none"
             title="Press Esc to close"
           >
             <X className="h-3.5 w-3.5" />
