@@ -569,7 +569,7 @@ export async function downloadBillPdf(
       const contRightBoxLeft = right - contRightWidth;
       const contValuesX = right - 12;
       const contLeftHeight = 50 + 10 + 36 + 10 + 52; // 158pt (QR + Words + Terms)
-      const contRightHeight = 104;
+      const contRightHeight = chunkIdx === 0 ? 120 : 104;
       const contBlockHeight = Math.max(contLeftHeight, contRightHeight);
       const contStartY = tableEndY + 14;
 
@@ -667,10 +667,18 @@ export async function downloadBillPdf(
           cty += 16;
           doc.setFont("helvetica", "normal");
           doc.setTextColor(110, 110, 110);
-          doc.text(`Page 1 Items / Qty`, contRightBoxLeft + 12, cty);
+          doc.text(`Page 1 Items`, contRightBoxLeft + 12, cty);
           doc.setTextColor(35, 35, 35);
           doc.setFont("helvetica", "bold");
-          doc.text(`${chunk.items.length} / ${pageQty}`, contValuesX, cty, { align: "right" });
+          doc.text(`${chunk.items.length}`, contValuesX, cty, { align: "right" });
+
+          cty += 16;
+          doc.setFont("helvetica", "normal");
+          doc.setTextColor(110, 110, 110);
+          doc.text(`Page 1 Qty`, contRightBoxLeft + 12, cty);
+          doc.setTextColor(35, 35, 35);
+          doc.setFont("helvetica", "bold");
+          doc.text(`${pageQty}`, contValuesX, cty, { align: "right" });
         }
 
         cty += 10;
@@ -768,7 +776,7 @@ export async function downloadBillPdf(
       bfStripText,
       "Total Amount:",
       `${RUPEE} ${cumulativeItemsTotal.toFixed(2)}`,
-      "cf",
+      "bf",
     );
     y += carrySummaryBarHeight + carrySummaryGap;
   }
