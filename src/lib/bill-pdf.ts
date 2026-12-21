@@ -346,6 +346,61 @@ export async function downloadBillPdf(
   // Safe vertical bottom boundary above signature area so table/summary never overlaps signatures or footer
   const maxBodyBottomBeforeSig = signature ? sigY - 58 : sigY - 26;
 
+  // Pre-generate QR code once and reuse on every page that renders the info box
+  let qrDataUrl: string | null = null;
+  try {
+    qrDataUrl = await QRCode.toDataURL(`https://medistock.teklin.in/bills/${bill.id}`, {
+      margin: 1,
+      width: 40,
+    });
+  } catch (e) {}
+
+  // Reusable locked signature section drawn at the exact same bottom position
+  const drawSignatureBlock = () => {
+    doc.setDrawColor(200, 200, 200);
+    doc.setLineWidth(0.5);
+
+    // Left: Customer Sig
+    doc.line(left, sigY, left + 120, sigY);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor(140, 140, 140);
+    doc.text("Customer Signature", left + 15, sigY + 12);
+
+    // Right: Authorized Sig
+    doc.line(right - 140, sigY, right, sigY);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8);
+    doc.setTextColor(...primaryRgb);
+    doc.text(`FOR ${clean(pharmacyName).toUpperCase()}`, right - 70, sigY - 10, { align: "center" });
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor(140, 140, 140);
+    doc.text("Authorized Signatory", right - 70, sigY + 12, { align: "center" });
+
+    if (signature) {
+      try {
+        const imgProps = doc.getImageProperties(signature);
+        const imgRatio = imgProps.width / imgProps.height;
+        const maxWidth = 100;
+        const maxHeight = 40;
+
+        let finalWidth = maxWidth;
+        let finalHeight = finalWidth / imgRatio;
+
+        if (finalHeight > maxHeight) {
+          finalHeight = maxHeight;
+          finalWidth = finalHeight * imgRatio;
+        }
+
+        const sigImgX = right - 70 - finalWidth / 2;
+        const sigImgY = sigY - 55 + (40 - finalHeight);
+
+        doc.addImage(signature, "PNG", sigImgX, sigImgY, finalWidth, finalHeight);
+      } catch (err) {}
+    }
+  };
+
   // Track Option A running total (exact sum of Amount column = it.price * it.qty)
   let broughtForwardAmount = 0;
   let lastPageAmount = 0;
@@ -505,18 +560,162 @@ export async function downloadBillPdf(
 
     if (!isLastChunk) {
       const nextCumulative = broughtForwardAmount + pageAmount;
-      const cfLabelLeft =
-        chunkIdx === 0
-          ? `PAGE ${chunkIdx + 1} TOTAL (CARRIED FORWARD TO PAGE ${chunkIdx + 2})`
-          : `PAGE ${chunkIdx + 1} SUBTOTAL: ${RUPEE} ${pageAmount.toFixed(2)}  |  C/F TO PAGE ${chunkIdx + 2}`;
-      const cfBarY = Math.min(tableEndY + 8, footerLineY - 28);
-      drawCarryBar(
-        cfBarY,
-        cfLabelLeft,
-        chunkIdx === 0 ? "C/F Total:" : "Running Total:",
-        `${RUPEE} ${nextCumulative.toFixed(2)}`,
-        "cf",
-      );
+      const pageQty = chunk.items.reduce((acc, item) => acc + Number(item.qty || 0), 0);
+      const pageFree = chunk.items.reduce((acc, item) => acc + (Number(item.freeQty) || 0), 0);
+
+      // Fill Page 1 (and any middle continuation page) with matching page-total box, terms & conditions, and signature
+      const contLeftWidth = (pageWidth - 80) * 0.55;
+      const contRightWidth = (pageWidth - 80) * 0.4;
+      const contRightBoxLeft = right - contRightWidth;
+      const contValuesX = right - 12;
+      const contLeftHeight = 50 + 10 + 36 + 10 + 52; // 158pt (QR + Words + Terms)
+      const contRightHeight = 104;
+      const contBlockHeight = Math.max(contLeftHeight, contRightHeight);
+      const contStartY = tableEndY + 14;
+
+      if (contStartY + contBlockHeight <= maxBodyBottomBeforeSig) {
+        // Left side: QR + Page Items/Qty + Amount in Words + Terms & Conditions
+        let clY = contStartY;
+        doc.setFillColor(248, 250, 252);
+        doc.setDrawColor(220, 220, 220);
+        doc.setLineWidth(0.5);
+        doc.roundedRect(left, clY, contLeftWidth, 50, 6, 6, "FD");
+
+        if (qrDataUrl) {
+          try {
+            doc.addImage(qrDataUrl, "PNG", left + 6, clY + 5, 40, 40);
+          } catch (e) {}
+        }
+
+        doc.setFontSize(9);
+        doc.setTextColor(110, 110, 110);
+        doc.setFont("helvetica", "normal");
+        doc.text(`Page ${chunkIdx + 1} Items:`, left + 56, clY + 20);
+        doc.setTextColor(35, 35, 35);
+        doc.text(String(chunk.items.length), left + 120, clY + 20);
+
+        doc.setTextColor(110, 110, 110);
+        doc.text(`Page ${chunkIdx + 1} Qty:`, left + 56, clY + 36);
+        doc.setTextColor(35, 35, 35);
+        const pqStr = String(pageQty);
+        doc.text(pqStr, left + 112, clY + 36);
+        if (pageFree > 0) {
+          doc.setTextColor(...primaryRgb);
+          doc.text(` (+${pageFree} Free)`, left + 112 + doc.getTextWidth(pqStr), clY + 36);
+        }
+
+        clY += 60;
+        doc.setFillColor(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
+        doc.setGState(new doc.GState({ opacity: 0.05 }));
+        doc.roundedRect(left, clY, contLeftWidth, 36, 6, 6, "F");
+        doc.setGState(new doc.GState({ opacity: 1 }));
+        doc.setDrawColor(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
+        doc.setGState(new doc.GState({ opacity: 0.1 }));
+        doc.roundedRect(left, clY, contLeftWidth, 36, 6, 6, "S");
+        doc.setGState(new doc.GState({ opacity: 1 }));
+
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(8);
+        doc.setTextColor(...primaryRgb);
+        doc.text("CARRIED FORWARD (IN WORDS):", left + 10, clY + 14);
+        doc.setFontSize(9);
+        doc.setTextColor(35, 35, 35);
+        doc.text(numberToWords(nextCumulative), left + 10, clY + 28);
+
+        clY += 46;
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(8.5);
+        doc.setTextColor(35, 35, 35);
+        doc.text("TERMS & CONDITIONS:", left, clY + 10);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(8);
+        doc.setTextColor(110, 110, 110);
+        doc.text("• Goods once sold will not be taken back or exchanged.", left + 6, clY + 22);
+        doc.text("• verify the exp. date printed on the medicine strip.", left + 6, clY + 34);
+        doc.text("• Keep medicines out of reach of children.", left + 6, clY + 46);
+
+        // Right side: Bill-amount style summary box showing Page balance / C/F
+        doc.setFillColor(248, 250, 252);
+        doc.setDrawColor(220, 220, 220);
+        doc.roundedRect(contRightBoxLeft, contStartY, contRightWidth, contRightHeight, 6, 6, "FD");
+
+        let cty = contStartY + 18;
+        doc.setFontSize(9);
+        if (chunkIdx > 0) {
+          doc.setFont("helvetica", "normal");
+          doc.setTextColor(110, 110, 110);
+          doc.text(`Prev. Page (B/F)`, contRightBoxLeft + 12, cty);
+          doc.setTextColor(35, 35, 35);
+          doc.setFont("helvetica", "bold");
+          doc.text(broughtForwardAmount.toFixed(2), contValuesX, cty, { align: "right" });
+
+          cty += 16;
+          doc.setFont("helvetica", "normal");
+          doc.setTextColor(110, 110, 110);
+          doc.text(`Page ${chunkIdx + 1} Amount`, contRightBoxLeft + 12, cty);
+          doc.setTextColor(35, 35, 35);
+          doc.setFont("helvetica", "bold");
+          doc.text(pageAmount.toFixed(2), contValuesX, cty, { align: "right" });
+        } else {
+          doc.setFont("helvetica", "normal");
+          doc.setTextColor(110, 110, 110);
+          doc.text(`Page 1 Amount`, contRightBoxLeft + 12, cty);
+          doc.setTextColor(35, 35, 35);
+          doc.setFont("helvetica", "bold");
+          doc.text(pageAmount.toFixed(2), contValuesX, cty, { align: "right" });
+
+          cty += 16;
+          doc.setFont("helvetica", "normal");
+          doc.setTextColor(110, 110, 110);
+          doc.text(`Page 1 Items / Qty`, contRightBoxLeft + 12, cty);
+          doc.setTextColor(35, 35, 35);
+          doc.setFont("helvetica", "bold");
+          doc.text(`${chunk.items.length} / ${pageQty}`, contValuesX, cty, { align: "right" });
+        }
+
+        cty += 10;
+        doc.setDrawColor(220, 220, 220);
+        doc.line(contRightBoxLeft + 12, cty, contValuesX, cty);
+
+        cty += 18;
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(9.5);
+        doc.setTextColor(...primaryRgb);
+        doc.text(`PAGE ${chunkIdx + 1} TOTAL (C/F)`, contRightBoxLeft + 12, cty);
+        doc.text(`Rs. ${nextCumulative.toFixed(2)}`, contValuesX, cty, { align: "right" });
+
+        cty += 10;
+        doc.setDrawColor(220, 220, 220);
+        doc.line(contRightBoxLeft + 12, cty, contValuesX, cty);
+
+        cty += 16;
+        doc.setFont("helvetica", "italic");
+        doc.setFontSize(8);
+        doc.setTextColor(100, 116, 139);
+        doc.text(`Continued on Page ${chunkIdx + 2}...`, contRightBoxLeft + 12, cty);
+        doc.setFont("helvetica", "bold");
+        doc.setTextColor(217, 119, 6);
+        doc.text("C/F Balance", contValuesX, cty, { align: "right" });
+
+        // Draw signature at locked bottom position on Page 1 / continuation page
+        drawSignatureBlock();
+      } else {
+        // Fallback when very long wrapped names leave less vertical room: compact C/F bar + signature
+        const cfLabelLeft =
+          chunkIdx === 0
+            ? `PAGE ${chunkIdx + 1} TOTAL (CARRIED FORWARD TO PAGE ${chunkIdx + 2})`
+            : `PAGE ${chunkIdx + 1} SUBTOTAL: ${RUPEE} ${pageAmount.toFixed(2)}  |  C/F TO PAGE ${chunkIdx + 2}`;
+        const cfBarY = Math.min(tableEndY + 8, maxBodyBottomBeforeSig - 22);
+        drawCarryBar(
+          cfBarY,
+          cfLabelLeft,
+          chunkIdx === 0 ? "C/F Total:" : "Running Total:",
+          `${RUPEE} ${nextCumulative.toFixed(2)}`,
+          "cf",
+        );
+        drawSignatureBlock();
+      }
+
       broughtForwardAmount = nextCumulative;
     } else {
       lastPageAmount = pageAmount;
@@ -581,13 +780,11 @@ export async function downloadBillPdf(
   doc.setDrawColor(220, 220, 220);
   doc.roundedRect(left, leftSideY, leftWidth, 50, 6, 6, "FD");
 
-  try {
-    const qrDataUrl = await QRCode.toDataURL(`https://medistock.teklin.in/bills/${bill.id}`, {
-      margin: 1,
-      width: 40,
-    });
-    doc.addImage(qrDataUrl, "PNG", left + 6, leftSideY + 5, 40, 40);
-  } catch (e) {}
+  if (qrDataUrl) {
+    try {
+      doc.addImage(qrDataUrl, "PNG", left + 6, leftSideY + 5, 40, 40);
+    } catch (e) {}
+  }
 
   doc.setFontSize(9);
   doc.setTextColor(110, 110, 110);
@@ -786,48 +983,7 @@ export async function downloadBillPdf(
   }
 
   // 5. Locked Signatures (guaranteed clearance below Summary Box on final page)
-  doc.setDrawColor(200, 200, 200);
-  doc.setLineWidth(0.5);
-
-  // Left: Customer Sig
-  doc.line(left, sigY, left + 120, sigY);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(9);
-  doc.setTextColor(140, 140, 140);
-  doc.text("Customer Signature", left + 15, sigY + 12);
-
-  // Right: Authorized Sig
-  doc.line(right - 140, sigY, right, sigY);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8);
-  doc.setTextColor(...primaryRgb);
-  doc.text(`FOR ${clean(pharmacyName).toUpperCase()}`, right - 70, sigY - 10, { align: "center" });
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(9);
-  doc.setTextColor(140, 140, 140);
-  doc.text("Authorized Signatory", right - 70, sigY + 12, { align: "center" });
-
-  if (signature) {
-    try {
-      const imgProps = doc.getImageProperties(signature);
-      const imgRatio = imgProps.width / imgProps.height;
-      const maxWidth = 100;
-      const maxHeight = 40;
-
-      let finalWidth = maxWidth;
-      let finalHeight = finalWidth / imgRatio;
-
-      if (finalHeight > maxHeight) {
-        finalHeight = maxHeight;
-        finalWidth = finalHeight * imgRatio;
-      }
-
-      const sigImgX = right - 70 - finalWidth / 2;
-      const sigImgY = sigY - 55 + (40 - finalHeight);
-
-      doc.addImage(signature, "PNG", sigImgX, sigImgY, finalWidth, finalHeight);
-    } catch (err) {}
-  }
+  drawSignatureBlock();
 
   // 6. Locked Absolute Footer on EVERY page
   const totalPages = doc.internal.getNumberOfPages();
