@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useEffect, useRef, useCallback, type ReactNode } from "react";
 import { toast } from "sonner";
-import { draftBillsStore, customersStore, type PaymentMethod, type Product, type CustomerProductPrice } from "./storage";
+import { draftBillsStore, customersStore, type Bill, type PaymentMethod, type Product, type CustomerProductPrice } from "./storage";
 import { useAuth } from "./auth-context";
 import { resolveBusinessCategory } from "@/features";
 
@@ -51,6 +51,16 @@ const emptyCustomer: Customer = {
 const ACTIVE_CART_STORAGE_KEY = "medistock_active_cart";
 const DRAFTS_STORAGE_KEY = "medistock_draft_bills";
 
+export type EditingBillMeta = {
+  id: string;
+  number: string;
+  editCount: number;
+  isEdited: boolean;
+  status: Bill["status"];
+  createdAt: string;
+  hasReturns?: boolean;
+};
+
 type CartCtx = {
   items: CartItem[];
   add: (product: Product, qty?: number) => { isFirst: boolean };
@@ -91,6 +101,10 @@ type CartCtx = {
   deleteDraft: (draftId: string) => void;
   clearDrafts: () => void;
   refreshDrafts: () => Promise<void>;
+  // Edit Existing Bill Mode
+  editingBill: EditingBillMeta | null;
+  loadBillForEdit: (bill: Bill, catalogProducts: Product[]) => void;
+  exitEditMode: () => void;
 };
 
 const Ctx = createContext<CartCtx | null>(null);
@@ -258,6 +272,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [activeDraftRestored, setActiveDraftRestored] = useState<boolean>(initialDataRef.current().wasRestored);
   const [drafts, setDrafts] = useState<DraftBill[]>(loadSavedDrafts);
   const [customerPrices, setCustomerPrices] = useState<Record<string, CustomerProductPrice>>({});
+  const [editingBill, setEditingBill] = useState<EditingBillMeta | null>(null);
+  const editingBillRef = useRef<EditingBillMeta | null>(null);
+  useEffect(() => {
+    editingBillRef.current = editingBill;
+  }, [editingBill]);
 
   const loadCustomerPrices = useCallback(async (name?: string, phone?: string) => {
     const custName = (name ?? customer.name ?? "").trim();
@@ -288,6 +307,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   // When customer prices change, auto-apply to items in cart that have not had a custom price manually altered (Option A)
   useEffect(() => {
+    if (editingBill) return;
     if (Object.keys(customerPrices).length === 0) return;
     setItems((prev) =>
       prev.map((item) => {
@@ -300,7 +320,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         return item;
       })
     );
-  }, [customerPrices]);
+  }, [customerPrices, editingBill]);
 
   const broadcastDraftsUpdated = useCallback(() => {
     if (typeof window !== "undefined") {
@@ -326,7 +346,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       saveDraftsToStorage(merged);
 
       // If active draft was completed or deleted elsewhere, clear active draft from cart
-      if (activeDraftId && !merged.some((d) => d.id === activeDraftId)) {
+      if (!editingBillRef.current && activeDraftId && !merged.some((d) => d.id === activeDraftId)) {
         setActiveDraftId(null);
         setActiveDraftRestored(false);
         setItems([]);
@@ -414,9 +434,9 @@ export function CartProvider({ children }: { children: ReactNode }) {
     };
   }, [session, syncDraftsFromRemote]);
 
-  // Sync active cart to localStorage whenever it changes
+  // Sync active cart to localStorage whenever it changes (skip when editing an existing bill)
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || editingBill) return;
     if (items.length > 0) {
       const payload = {
         items,
@@ -444,6 +464,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     discountValue,
     discountType,
     activeDraftId,
+    editingBill,
   ]);
 
   // Keep fresh ref of state for event listeners (beforeunload, logout)
@@ -478,6 +499,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   // Warn on accidental refresh/close when bill is being created, and ensure draft is saved
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (editingBillRef.current) return;
       const current = stateRef.current;
       if (current.items.length > 0) {
         // Save current cart active state
@@ -512,6 +534,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   // Listen to logout / save-draft event
   useEffect(() => {
     const handleSaveOnLogout = () => {
+      if (editingBillRef.current) return;
       const current = stateRef.current;
       if (current.items.length > 0) {
         const existingDrafts = loadSavedDrafts();
@@ -913,6 +936,143 @@ export function CartProvider({ children }: { children: ReactNode }) {
     setActiveDraftRestored(false);
   };
 
+  const loadBillForEdit = useCallback((bill: Bill, catalogProducts: Product[]) => {
+    const editableItems = (bill.items || []).filter(
+      (it) => !it.isReturnItem && Number(it.qty || 0) >= 0
+    );
+
+    const mappedItems: CartItem[] = editableItems.map((it, idx) => {
+      const billedQty = Number(it.qty || 0);
+      const freeQty = Number(it.freeQty || 0);
+      const origTotalQty = Number((billedQty + freeQty).toFixed(4));
+      const normName = (it.name || "").trim().toLowerCase();
+      const normBatch = (it.batch || "").trim().toUpperCase();
+
+      let matchedProduct: Product | undefined;
+      let matchedBatch: Product | undefined;
+
+      // Match by product/batch ID first, then exact name
+      for (const p of catalogProducts) {
+        if (it.productId && p.id === it.productId) {
+          matchedProduct = p;
+          break;
+        }
+        const bMatch = p.batches?.find((b) => it.productId && b.id === it.productId);
+        if (bMatch) {
+          matchedProduct = p;
+          matchedBatch = bMatch;
+          break;
+        }
+      }
+      if (!matchedProduct && normName) {
+        matchedProduct = catalogProducts.find((p) => p.name.trim().toLowerCase() === normName);
+      }
+      if (matchedProduct && !matchedBatch && normBatch) {
+        matchedBatch = matchedProduct.batches?.find(
+          (b) => (b.batch || "").trim().toUpperCase() === normBatch
+        );
+      }
+
+      const liveStock = matchedBatch
+        ? Number(matchedBatch.stock || 0)
+        : matchedProduct
+          ? Number(matchedProduct.stock || 0)
+          : 0;
+      const livePhysical = matchedBatch
+        ? Number(matchedBatch.physicalStock ?? matchedBatch.stock ?? 0)
+        : matchedProduct
+          ? Number(matchedProduct.physicalStock ?? matchedProduct.stock ?? 0)
+          : 0;
+      const allowExtra = bill.status === "pending" ? 0 : origTotalQty;
+      const resolvedId =
+        matchedBatch?.id ||
+        it.productId ||
+        matchedProduct?.id ||
+        `edit_item_${bill.id}_${idx}`;
+
+      const prodObj: Product & { productId?: string } = {
+        id: resolvedId,
+        productId: matchedProduct?.id,
+        name: it.name,
+        category: matchedProduct?.category || "General",
+        price: Number(it.price || 0),
+        costPrice: it.costPrice ?? matchedBatch?.costPrice ?? matchedProduct?.costPrice,
+        stock: Number((liveStock + allowExtra).toFixed(4)),
+        physicalStock: Number((livePhysical + allowExtra).toFixed(4)),
+        lockedQty: matchedBatch?.lockedQty ?? matchedProduct?.lockedQty ?? 0,
+        expiry: it.expiry || matchedBatch?.expiry || matchedProduct?.expiry || "2030-12-31",
+        mrp: it.mrp ?? matchedBatch?.mrp ?? matchedProduct?.mrp,
+        pack: it.pack || matchedBatch?.pack || matchedProduct?.pack,
+        batch: it.batch || matchedBatch?.batch || matchedProduct?.batch,
+        manufacturer: matchedProduct?.manufacturer,
+        sku: it.sku || matchedBatch?.sku || matchedProduct?.sku,
+        prescription: matchedProduct?.prescription ?? false,
+        taxPercent: Number(it.taxPercent ?? matchedProduct?.taxPercent ?? 0),
+        conversionFactor:
+          it.conversionFactor ||
+          matchedBatch?.conversionFactor ||
+          matchedProduct?.conversionFactor ||
+          1,
+        createdAt: matchedProduct?.createdAt || bill.createdAt,
+        batches: matchedProduct?.batches,
+      };
+
+      return {
+        product: prodObj,
+        qty: origTotalQty,
+        freeQty,
+        customPrice: Number(it.price || 0),
+      };
+    });
+
+    setEditingBill({
+      id: bill.id,
+      number: bill.number,
+      editCount: bill.editCount || 0,
+      isEdited: Boolean(bill.isEdited),
+      status: bill.status,
+      createdAt: bill.createdAt,
+      hasReturns: bill.hasReturns,
+    });
+    setActiveDraftId(null);
+    setActiveDraftRestored(false);
+    setItems(mappedItems);
+    setCustomer({
+      name: bill.customerName || "",
+      phone: bill.customerPhone || "",
+      address: bill.customerAddress || "",
+      drugLicNo: bill.customerDrugLicNo || "",
+      gstin: bill.customerGstin || "",
+      notes: bill.customerNotes || "",
+      prescriptionRef: "",
+      prescriptionPhoto: "",
+    });
+    setCustomerSubmitted(Boolean(bill.customerName));
+    setPaymentMethod(bill.paymentMethod || "cash");
+    setAdvanceAmount(Number(bill.advanceAmount || 0));
+    setAdvancePaymentMethod(bill.advancePaymentMethod === "online" ? "online" : "cash");
+    setDiscountType("flat");
+    setDiscountValue(Number(bill.discount || 0));
+  }, []);
+
+  const exitEditMode = useCallback(() => {
+    setEditingBill(null);
+    setItems([]);
+    setCustomer(emptyCustomer);
+    setCustomerPrices({});
+    setCustomerSubmitted(false);
+    setPaymentMethod("cash");
+    setAdvanceAmount(0);
+    setAdvancePaymentMethod("cash");
+    setDiscountValue(0);
+    setDiscountType("percentage");
+    setActiveDraftId(null);
+    setActiveDraftRestored(false);
+    if (typeof window !== "undefined") {
+      window.localStorage.removeItem(ACTIVE_CART_STORAGE_KEY);
+    }
+  }, []);
+
   return (
     <Ctx.Provider
       value={{
@@ -954,6 +1114,9 @@ export function CartProvider({ children }: { children: ReactNode }) {
         deleteDraft,
         clearDrafts,
         refreshDrafts,
+        editingBill,
+        loadBillForEdit,
+        exitEditMode,
       }}
     >
       {children}

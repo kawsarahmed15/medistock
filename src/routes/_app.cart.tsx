@@ -32,6 +32,7 @@ import {
   AlertCircle,
   Eye,
   EyeOff,
+  History,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -58,6 +59,8 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CustomerDetailsDialog } from "@/components/customer-details-dialog";
 import { DraftBillsDialog } from "@/components/draft-bills-dialog";
+import { ModifyBillModal } from "@/components/modify-bill-modal";
+import { BillVersionHistoryModal } from "@/components/bill-version-history-modal";
 import { SaleVoucherView } from "@/components/sale-voucher-view";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
@@ -74,11 +77,12 @@ import {
   getPerPcPrice,
 } from "@/lib/pack-utils";
 
-type CartSearch = { newSale?: number };
+type CartSearch = { newSale?: number; editId?: string };
 
 export const Route = createFileRoute("/_app/cart")({
   validateSearch: (search: Record<string, unknown>): CartSearch => ({
     newSale: search.newSale ? 1 : undefined,
+    editId: typeof search.editId === "string" && search.editId.trim() ? search.editId.trim() : undefined,
   }),
   component: CartPage,
 });
@@ -181,6 +185,9 @@ function CartPage() {
   const [submitting, setSubmitting] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [draftsOpen, setDraftsOpen] = useState(false);
+  const [modifyBillOpen, setModifyBillOpen] = useState(false);
+  const [versionHistoryOpen, setVersionHistoryOpen] = useState(false);
+  const loadedEditIdRef = useRef<string | null>(null);
   const [generatedBill, setGeneratedBill] = useState<Bill | null>(null);
   const generatedBillRef = useRef<Bill | null>(null);
   useEffect(() => {
@@ -204,6 +211,71 @@ function CartPage() {
       void routeNavigate({ search: {}, replace: true });
     }
   }, [search.newSale, routeNavigate]);
+
+  // Load existing bill into Edit Mode when ?editId=... is present (matching pharma.teklin.in)
+  useEffect(() => {
+    const editId = search.editId;
+    if (!editId) {
+      loadedEditIdRef.current = null;
+      return;
+    }
+    if (loadedEditIdRef.current === editId && cart.editingBill?.id === editId) return;
+    if (session?.isEmployee) {
+      toast.error("Only Admin can edit sale bills.");
+      void routeNavigate({ search: {}, replace: true });
+      return;
+    }
+
+    let active = true;
+    loadedEditIdRef.current = editId;
+    Promise.all([billsStore.get(editId), productsStore.list().catch(() => [] as Product[])])
+      .then(([bill, freshProducts]) => {
+        if (!active) return;
+        if (!bill) {
+          toast.error("Bill not found for editing.");
+          loadedEditIdRef.current = null;
+          void routeNavigate({ search: {}, replace: true });
+          return;
+        }
+        if (bill.number.startsWith("SR-")) {
+          toast.error("Sale Return vouchers cannot be edited.");
+          loadedEditIdRef.current = null;
+          void routeNavigate({ search: {}, replace: true });
+          return;
+        }
+        if (bill.status === "rejected") {
+          toast.error("Rejected bills cannot be edited.");
+          loadedEditIdRef.current = null;
+          void routeNavigate({ search: {}, replace: true });
+          return;
+        }
+
+        if (freshProducts.length > 0) {
+          setProductList(freshProducts);
+        }
+        cart.loadBillForEdit(bill, freshProducts.length > 0 ? freshProducts : productList);
+        if (bill.createdAt) {
+          setBillDate(formatToDDMMYY(new Date(bill.createdAt)));
+        }
+        const nextVer = (bill.editCount || 0) + 2;
+        toast.info(`Loaded Bill #${bill.number} in Edit Mode (v${nextVer})`, {
+          description:
+            bill.status === "pending"
+              ? "Pending bill: edits will update items without affecting stock until approved."
+              : "Removed items restore stock via Sale Return logic; added items deduct stock.",
+        });
+      })
+      .catch((err: any) => {
+        if (!active) return;
+        loadedEditIdRef.current = null;
+        toast.error(err?.message || "Failed to load bill for editing.");
+        void routeNavigate({ search: {}, replace: true });
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [search.editId, session?.isEmployee]);
 
   useEffect(() => {
     const handler = () => {
@@ -275,6 +347,8 @@ function CartPage() {
   const customerOpenRef = useRef(customerOpen);
   const checkoutOpenRef = useRef(checkoutOpen);
   const draftsOpenRef = useRef(draftsOpen);
+  const modifyBillOpenRef = useRef(modifyBillOpen);
+  const versionHistoryOpenRef = useRef(versionHistoryOpen);
   const deleteTargetRef = useRef(deleteTarget);
   const saleBatchProductRef = useRef(saleBatchProduct);
   const focusedCellRef = useRef<{ row: number; col: number } | null>(null);
@@ -294,7 +368,30 @@ function CartPage() {
   const discountFlatInputRef = useRef<HTMLInputElement>(null);
   const savePaymentBtnRef = useRef<HTMLButtonElement>(null);
 
+  const handleExitEditMode = () => {
+    loadedEditIdRef.current = null;
+    cart.exitEditMode();
+    setBillDate(formatToDDMMYY());
+    void routeNavigate({ search: {}, replace: true });
+    setTimeout(() => {
+      entryInputRef.current?.focus();
+    }, 60);
+  };
+
   const handleNewBill = () => {
+    if (cart.editingBill) {
+      if (!confirm(`Exit Edit Mode for ${cart.editingBill.number}? Unsaved changes will be discarded.`)) {
+        return;
+      }
+      loadedEditIdRef.current = null;
+      cart.exitEditMode();
+      setBillDate(formatToDDMMYY());
+      void routeNavigate({ search: {}, replace: true });
+      setTimeout(() => {
+        dateInputRef.current?.focus();
+      }, 60);
+      return;
+    }
     setBillDate(formatToDDMMYY());
     if (cart.items.length > 0 || (cart.customer.name && cart.customer.name.trim() !== "")) {
       const draft = cart.saveAsDraft();
@@ -315,6 +412,8 @@ function CartPage() {
     customerOpenRef.current = customerOpen;
     checkoutOpenRef.current = checkoutOpen;
     draftsOpenRef.current = draftsOpen;
+    modifyBillOpenRef.current = modifyBillOpen;
+    versionHistoryOpenRef.current = versionHistoryOpen;
     deleteTargetRef.current = deleteTarget;
     saleBatchProductRef.current = saleBatchProduct;
     cartRef.current = cart;
@@ -378,6 +477,61 @@ function CartPage() {
       if (hasRx && prescriptionPhoto) rxParts.push("Rx photo: attached");
       const combinedNotes = [baseNotes, ...rxParts].filter(Boolean).join("\n");
 
+      const payloadItems = cart.items.map((i) => ({
+        productId: i.product.id,
+        name: i.product.name,
+        sku: i.product.sku,
+        price: i.customPrice ?? i.product.price,
+        costPrice: i.product.costPrice,
+        qty: i.qty - (i.freeQty || 0),
+        freeQty: i.freeQty || 0,
+        taxPercent: i.product.taxPercent ?? 0,
+        mrp: i.product.mrp,
+        batch: i.product.batch,
+        pack: i.product.pack,
+        expiry: i.product.expiry,
+      }));
+
+      // If editing an existing bill, call PUT /api/bills/:id with Sale-Return stock delta logic
+      if (cart.editingBill) {
+        const updatedBill = await billsStore.update(cart.editingBill.id, {
+          customerName: cart.customer.name || undefined,
+          customerPhone: cart.customer.phone || undefined,
+          customerAddress: cart.customer.address || undefined,
+          customerDrugLicNo: cart.customer.drugLicNo || undefined,
+          customerGstin: cart.customer.gstin || undefined,
+          customerNotes: combinedNotes || undefined,
+          paymentMethod: cart.paymentMethod,
+          advanceAmount: cart.advanceAmount,
+          advancePaymentMethod: cart.advanceAmount > 0 ? cart.advancePaymentMethod : undefined,
+          discount: cart.discount,
+          items: payloadItems,
+          subtotal: cart.subtotal,
+          tax: cart.tax,
+          total: cart.total,
+          editReason: "Bill updated from Sale Entry (F3)",
+        });
+
+        const newVer = (updatedBill.editCount || 1) + 1;
+        toast.success(`Bill #${updatedBill.number} updated successfully (v${newVer})`, {
+          description:
+            updatedBill.status === "pending"
+              ? "Pending bill updated."
+              : "Stock adjusted (removed items restored via Sale Return logic).",
+        });
+
+        setCheckoutOpen(false);
+        loadedEditIdRef.current = null;
+        cart.exitEditMode();
+        setBillDate(formatToDDMMYY());
+        void routeNavigate({ search: {}, replace: true });
+        void productsStore.list().then(setProductList).catch(() => {});
+
+        generatedBillRef.current = updatedBill;
+        setGeneratedBill(updatedBill);
+        return;
+      }
+
       const bill = await billsStore.add({
         draftId: cart.activeDraftId || undefined,
         customerName: cart.customer.name || undefined,
@@ -391,20 +545,7 @@ function CartPage() {
         advanceAmount: cart.advanceAmount,
         advancePaymentMethod: cart.advanceAmount > 0 ? cart.advancePaymentMethod : undefined,
         discount: cart.discount,
-        items: cart.items.map((i) => ({
-          productId: i.product.id,
-          name: i.product.name,
-          sku: i.product.sku,
-          price: i.customPrice ?? i.product.price,
-          costPrice: i.product.costPrice,
-          qty: i.qty - (i.freeQty || 0),
-          freeQty: i.freeQty || 0,
-          taxPercent: i.product.taxPercent ?? 0,
-          mrp: i.product.mrp,
-          batch: i.product.batch,
-          pack: i.product.pack,
-          expiry: i.product.expiry,
-        })),
+        items: payloadItems,
         subtotal: cart.subtotal,
         tax: cart.tax,
         total: cart.total,
@@ -527,10 +668,14 @@ function CartPage() {
         return;
       }
 
-      // F3 → Modify Bill / Drafts
+      // F3 → Modify Bill (admin) / Drafts (employee)
       if (e.key === "F3" && !isTyping) {
         e.preventDefault();
-        setDraftsOpen(true);
+        if (session?.isEmployee) {
+          setDraftsOpen(true);
+        } else {
+          setModifyBillOpen(true);
+        }
         return;
       }
 
@@ -542,6 +687,8 @@ function CartPage() {
         customerOpenRef.current ||
         checkoutOpenRef.current ||
         draftsOpenRef.current ||
+        modifyBillOpenRef.current ||
+        versionHistoryOpenRef.current ||
         deleteTargetRef.current !== null ||
         saleBatchProductRef.current !== null ||
         Boolean(document.querySelector("[role='dialog']"))
@@ -1212,9 +1359,18 @@ function CartPage() {
                   1
                 </span>
                 <span className="font-mono text-foreground">
-                  {cart.activeDraftId ? "DRAFT" : "#INV-NEW"}
+                  {cart.editingBill
+                    ? cart.editingBill.number
+                    : cart.activeDraftId
+                      ? "DRAFT"
+                      : "#INV-NEW"}
                 </span>
-                {cart.activeDraftId && (
+                {cart.editingBill && (
+                  <span className="bg-amber-400 text-slate-950 font-black text-[9px] px-1.5 py-0.2 rounded shadow-2xs uppercase">
+                    EDIT v{(cart.editingBill.editCount || 0) + 2}
+                  </span>
+                )}
+                {!cart.editingBill && cart.activeDraftId && (
                   <span className="bg-amber-400 text-slate-950 font-black text-[9px] px-1.5 py-0.2 rounded shadow-2xs uppercase">
                     DRAFT
                   </span>
@@ -1288,6 +1444,22 @@ function CartPage() {
                 F2
               </kbd>
             </button>
+
+            {/* Modify Bill Button (matching pharma.teklin.in) */}
+            {!session?.isEmployee && (
+              <button
+                type="button"
+                onClick={() => setModifyBillOpen(true)}
+                title="Modify Existing Sale Bill (F3)"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-t-lg text-xs font-bold text-amber-800 dark:text-amber-300 hover:text-amber-950 dark:hover:text-amber-100 hover:bg-amber-100/80 dark:hover:bg-amber-950/50 transition-colors cursor-pointer"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                <span>Modify Bill</span>
+                <kbd className="text-[10px] font-mono font-bold text-amber-900 dark:text-amber-200 bg-amber-200 dark:bg-amber-900/60 border border-amber-300 dark:border-amber-700 px-1.5 py-0.5 rounded shadow-xs">
+                  F3
+                </kbd>
+              </button>
+            )}
           </div>
 
           {/* Right side of Tabs bar */}
@@ -1301,6 +1473,46 @@ function CartPage() {
           </div>
         </div>
       </div>
+
+      {/* ─── EDIT MODE Banner (matching pharma.teklin.in) ─────────────────── */}
+      {cart.editingBill && (
+        <div className="bg-amber-400 text-slate-950 px-4 py-2 border-b border-amber-500 shadow-xs flex flex-wrap items-center justify-between gap-2 no-print shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="bg-slate-950 text-amber-300 text-[11px] font-black px-2.5 py-0.5 rounded uppercase tracking-wider shadow-xs">
+              EDIT MODE (v{(cart.editingBill.editCount || 0) + 2})
+            </span>
+            <span className="text-xs font-bold">
+              Editing Invoice:{" "}
+              <strong className="font-mono text-sm underline decoration-slate-900">
+                {cart.editingBill.number}
+              </strong>
+            </span>
+            <span className="text-[11px] text-amber-950/85 font-medium hidden md:inline">
+              • Removed items restore stock (Sale Return logic) • Added items deduct stock • Snapshot saved to history
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {cart.editingBill.isEdited && (
+              <button
+                type="button"
+                onClick={() => setVersionHistoryOpen(true)}
+                className="bg-amber-200 hover:bg-amber-100 text-slate-950 text-xs font-bold px-3 py-1 rounded shadow-xs border border-amber-600/30 cursor-pointer flex items-center gap-1.5"
+                title="View previous versions of this bill"
+              >
+                <History className="h-3.5 w-3.5" />
+                <span>Version History</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleExitEditMode}
+              className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-3 py-1 rounded shadow-xs cursor-pointer"
+            >
+              ✕ Discard / Exit Edit
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ─── SECTION B: Customer / DL No / GST / Address / Date Header Bar ─── */}
       <div className="no-print shrink-0">
@@ -1803,7 +2015,11 @@ function CartPage() {
                 Invoice No
               </span>
               <span className="font-mono font-bold text-primary text-sm">
-                {cart.activeDraftId ? "DRAFT" : "#INV-NEW"}
+                {cart.editingBill
+                  ? cart.editingBill.number
+                  : cart.activeDraftId
+                    ? "DRAFT"
+                    : "#INV-NEW"}
               </span>
             </div>
           </div>
@@ -3190,7 +3406,7 @@ function CartPage() {
                   : "bg-emerald-600 hover:bg-emerald-700 focus:bg-emerald-700 active:bg-emerald-800 text-white cursor-pointer",
               )}
             >
-              <span>Save & Payment</span>
+              <span>{cart.editingBill ? "Update Bill" : "Save & Payment"}</span>
               <span
                 className={cn(
                   "text-[10px] px-1.5 py-0.5 rounded font-mono",
@@ -3203,8 +3419,8 @@ function CartPage() {
               </span>
             </button>
 
-            {/* Save as Draft Button */}
-            {cart.items.length > 0 && (
+            {/* Save as Draft Button (hidden while editing an existing bill) */}
+            {cart.items.length > 0 && !cart.editingBill && (
               <button
                 type="button"
                 onClick={handleSaveDraft}
@@ -3232,7 +3448,7 @@ function CartPage() {
             <kbd className="text-emerald-800 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-800 font-bold px-1 py-0.2 rounded font-mono text-[9px]">
               Ctrl+S / End
             </kbd>
-            <span className="truncate">Payment & Save</span>
+            <span className="truncate">{cart.editingBill ? "Update Bill" : "Payment & Save"}</span>
           </div>
           <div className="flex items-center gap-1 shrink-0">
             <kbd className="text-emerald-800 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-800 font-bold px-1 py-0.2 rounded font-mono text-[9px]">
@@ -3246,6 +3462,14 @@ function CartPage() {
             </kbd>
             <span className="truncate">New Bill Tab</span>
           </div>
+          {!session?.isEmployee && (
+            <div className="flex items-center gap-1 shrink-0">
+              <kbd className="bg-amber-100 dark:bg-amber-950/50 text-amber-900 dark:text-amber-300 px-1 py-0.2 rounded border border-amber-300 dark:border-amber-800 font-mono font-bold text-[9px]">
+                F3
+              </kbd>
+              <span className="truncate">Modify Bill</span>
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-2 font-mono text-[10px] text-muted-foreground shrink-0">
           <span className="text-emerald-700 dark:text-emerald-400 font-semibold flex items-center gap-1.5">
@@ -3410,6 +3634,25 @@ function CartPage() {
       <CustomerDetailsDialog open={customerOpen} onOpenChange={setCustomerOpen} />
       <CartAddDialog open={addOpen} onOpenChange={setAddOpen} />
       <DraftBillsDialog open={draftsOpen} onOpenChange={setDraftsOpen} />
+      <ModifyBillModal
+        open={modifyBillOpen}
+        onClose={() => setModifyBillOpen(false)}
+        onSelectBill={(bill) => {
+          void routeNavigate({ search: { editId: bill.id }, replace: true });
+        }}
+        onOpenBillsList={() => {
+          void navigate({ to: "/bills" });
+        }}
+        onOpenDrafts={() => setDraftsOpen(true)}
+      />
+      {cart.editingBill && (
+        <BillVersionHistoryModal
+          open={versionHistoryOpen}
+          billId={cart.editingBill.id}
+          billNumber={cart.editingBill.number}
+          onClose={() => setVersionHistoryOpen(false)}
+        />
+      )}
       <CheckoutFlowDialog
         open={checkoutOpen}
         onOpenChange={setCheckoutOpen}
@@ -5975,7 +6218,13 @@ function CheckoutFlowDialog({
                 disabled={submitting}
                 className="shadow-soft bg-emerald-600 hover:bg-emerald-700 focus:bg-emerald-700 text-white font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 dark:focus:ring-offset-slate-900"
               >
-                {submitting ? "Generating Bill…" : "✓ Confirm & Generate Bill"}
+                {submitting
+                  ? cart.editingBill
+                    ? "Updating Bill…"
+                    : "Generating Bill…"
+                  : cart.editingBill
+                    ? "✓ Confirm & Update Bill"
+                    : "✓ Confirm & Generate Bill"}
               </Button>
             </DialogFooter>
           </div>

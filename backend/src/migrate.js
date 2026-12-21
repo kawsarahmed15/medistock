@@ -38,6 +38,31 @@ async function runMigration() {
     await safeAddColumn("bills", "employee_id", "CHAR(36) NULL AFTER created_by_name");
     await safeAddColumn("bills", "approved_at", "TIMESTAMP NULL AFTER employee_id");
     await safeAddColumn("bills", "approved_by", "VARCHAR(100) NULL AFTER approved_at");
+    await safeAddColumn("bills", "edit_count", "INT NOT NULL DEFAULT 0 AFTER approved_by");
+    await safeAddColumn("bills", "is_edited", "TINYINT(1) NOT NULL DEFAULT 0 AFTER edit_count");
+    await safeAddColumn("bills", "last_edited_at", "TIMESTAMP NULL AFTER is_edited");
+    await safeAddColumn("bills", "last_edited_by", "VARCHAR(100) NULL AFTER last_edited_at");
+
+    try {
+      await connection.query(`
+        CREATE TABLE IF NOT EXISTS bill_versions (
+          id CHAR(36) PRIMARY KEY,
+          bill_id CHAR(36) NOT NULL,
+          user_id CHAR(36) NOT NULL,
+          version_number INT NOT NULL,
+          snapshot LONGTEXT NOT NULL,
+          edit_reason VARCHAR(255) NULL,
+          edited_by VARCHAR(100) NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          INDEX idx_bill_versions_bill (bill_id),
+          INDEX idx_bill_versions_user (user_id),
+          CONSTRAINT fk_bill_versions_bill FOREIGN KEY (bill_id) REFERENCES bills(id) ON DELETE CASCADE,
+          CONSTRAINT fk_bill_versions_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+      `);
+    } catch (e) {
+      console.warn("bill_versions table check skipped:", e.message);
+    }
     await safeAddColumn("employees", "username", "VARCHAR(100) NULL UNIQUE AFTER name");
     await safeAddColumn("product_history", "invoice_no", "VARCHAR(100) NULL AFTER notes");
 

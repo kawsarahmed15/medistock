@@ -76,6 +76,10 @@ export type Bill = {
   employeeId?: string;
   approvedAt?: string;
   approvedBy?: string;
+  editCount?: number;
+  isEdited?: boolean;
+  lastEditedAt?: string;
+  lastEditedBy?: string;
   createdAt: string;
   cashier?: string;
   originalSubtotal?: number;
@@ -328,6 +332,10 @@ type BillRow = {
   employee_id?: string | null;
   approved_at?: string | null;
   approved_by?: string | null;
+  edit_count?: number | string | null;
+  is_edited?: boolean | number | null;
+  last_edited_at?: string | null;
+  last_edited_by?: string | null;
   created_at: string;
   pharmacy_name?: string | null;
   pharmacy_phone?: string | null;
@@ -388,6 +396,10 @@ function rowToBill(b: BillRow, items: BillItemRow[]): Bill {
     employeeId: b.employee_id ?? undefined,
     approvedAt: b.approved_at ?? undefined,
     approvedBy: b.approved_by ?? undefined,
+    editCount: b.edit_count != null ? Number(b.edit_count) : 0,
+    isEdited: Boolean(b.is_edited),
+    lastEditedAt: b.last_edited_at ?? undefined,
+    lastEditedBy: b.last_edited_by ?? undefined,
     createdAt: b.created_at,
     pharmacyName: b.pharmacy_name ?? undefined,
     pharmacyPhone: b.pharmacy_phone ?? undefined,
@@ -426,6 +438,35 @@ function rowToBill(b: BillRow, items: BillItemRow[]): Bill {
 
 type BillResponse = BillRow & { items: BillItemRow[] };
 
+export type BillVersion = {
+  id: string;
+  versionNumber: number;
+  editReason?: string | null;
+  editedBy?: string | null;
+  createdAt: string;
+  snapshot: {
+    id: string;
+    number: string;
+    customerName?: string | null;
+    customerPhone?: string | null;
+    customerAddress?: string | null;
+    customerDrugLicNo?: string | null;
+    customerGstin?: string | null;
+    customerNotes?: string | null;
+    cashier?: string | null;
+    paymentMethod: PaymentMethod;
+    advanceAmount: number;
+    advancePaymentMethod?: "cash" | "online";
+    subtotal: number;
+    tax: number;
+    discount: number;
+    total: number;
+    status?: string;
+    createdAt?: string;
+    items: BillItem[];
+  } | null;
+};
+
 export const billsStore = {
   async list(status?: "all" | "completed" | "pending" | "rejected", employeeId?: string): Promise<Bill[]> {
     const params = new URLSearchParams();
@@ -447,9 +488,35 @@ export const billsStore = {
     const data = await apiRequest<BillResponse>(`/bills/${id}`, { auth: true });
     return data ? rowToBill(data, data.items || []) : null;
   },
-  async add(b: Omit<Bill, "id" | "number" | "createdAt" | "status" | "approvedAt" | "approvedBy"> & { status?: string }): Promise<Bill> {
+  async add(b: Omit<Bill, "id" | "number" | "createdAt" | "status" | "approvedAt" | "approvedBy"> & { status?: string; draftId?: string }): Promise<Bill> {
     const data = await apiRequest<BillResponse>("/bills", { method: "POST", body: b, auth: true });
     return rowToBill(data, data.items || []);
+  },
+  async update(
+    id: string,
+    b: {
+      customerName?: string;
+      customerPhone?: string;
+      customerAddress?: string;
+      customerDrugLicNo?: string;
+      customerGstin?: string;
+      customerNotes?: string;
+      paymentMethod: PaymentMethod;
+      advanceAmount?: number;
+      advancePaymentMethod?: "cash" | "online";
+      discount?: number;
+      subtotal: number;
+      tax: number;
+      total: number;
+      editReason?: string;
+      items: BillItem[];
+    }
+  ): Promise<Bill> {
+    const data = await apiRequest<BillResponse>(`/bills/${id}`, { method: "PUT", body: b, auth: true });
+    return rowToBill(data, data.items || []);
+  },
+  async getVersions(id: string): Promise<{ billId: string; invoiceNo: string; editCount: number; isEdited: boolean; versions: BillVersion[] }> {
+    return await apiRequest(`/bills/${id}/versions`, { auth: true });
   },
   async approve(id: string): Promise<void> {
     await apiRequest(`/bills/${id}/approve`, { method: "POST", auth: true });

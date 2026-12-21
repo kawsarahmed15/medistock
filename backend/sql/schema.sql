@@ -103,6 +103,10 @@ CREATE TABLE IF NOT EXISTS bills (
   created_by_role VARCHAR(20) NOT NULL DEFAULT 'admin',
   approved_at TIMESTAMP NULL,
   approved_by VARCHAR(100) NULL,
+  edit_count INT NOT NULL DEFAULT 0,
+  is_edited TINYINT(1) NOT NULL DEFAULT 0,
+  last_edited_at TIMESTAMP NULL,
+  last_edited_by VARCHAR(100) NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uniq_bill_number_per_user (user_id, number),
   INDEX idx_bills_user_created (user_id, created_at),
@@ -129,6 +133,21 @@ CREATE TABLE IF NOT EXISTS bill_items (
   INDEX idx_bill_items_user (user_id),
   CONSTRAINT fk_bill_items_bill FOREIGN KEY (bill_id) REFERENCES bills(id) ON DELETE CASCADE,
   CONSTRAINT fk_bill_items_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS bill_versions (
+  id CHAR(36) PRIMARY KEY,
+  bill_id CHAR(36) NOT NULL,
+  user_id CHAR(36) NOT NULL,
+  version_number INT NOT NULL,
+  snapshot LONGTEXT NOT NULL,
+  edit_reason VARCHAR(255) NULL,
+  edited_by VARCHAR(100) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_bill_versions_bill (bill_id),
+  INDEX idx_bill_versions_user (user_id),
+  CONSTRAINT fk_bill_versions_bill FOREIGN KEY (bill_id) REFERENCES bills(id) ON DELETE CASCADE,
+  CONSTRAINT fk_bill_versions_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS customer_payments (

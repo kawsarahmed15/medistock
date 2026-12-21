@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import {
   Download,
@@ -16,6 +16,7 @@ import {
   EyeOff,
   Phone,
   X,
+  History,
 } from "lucide-react";
 import QRCode from "react-qr-code";
 import { billsStore, type Bill } from "@/lib/storage";
@@ -44,6 +45,7 @@ import { isTabOrCap, getPiecesPerStrip, formatStripPcDisplay } from "@/lib/pack-
 import { PrinterSettingsService } from "@/lib/printer-settings";
 import { printBillDocument } from "@/lib/print-renderer";
 import { PrintBillModal } from "@/components/printer/PrintBillModal";
+import { BillVersionHistoryModal } from "@/components/bill-version-history-modal";
 
 function numberToWords(num: number): string {
   const a = [
@@ -117,12 +119,14 @@ export interface SaleVoucherViewProps {
 
 export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVoucherViewProps) {
   const { session } = useAuth();
+  const navigate = useNavigate();
   const isEmployee = Boolean(session?.isEmployee);
   const isRetailer = resolveBusinessCategory(session?.role) === "retailer";
 
   const [showFullBill, setShowFullBill] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [customerEditOpen, setCustomerEditOpen] = useState(false);
+  const [versionHistoryOpen, setVersionHistoryOpen] = useState(false);
   const [customerForm, setCustomerForm] = useState({
     customerName: "",
     customerPhone: "",
@@ -305,6 +309,14 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
     }
   };
 
+  const canEditBill = !isEmployee && !isReturn && bill.status !== "rejected";
+
+  const handleEditBill = () => {
+    if (!canEditBill) return;
+    if (mode === "modal") onClose();
+    void navigate({ to: "/cart", search: { editId: bill.id } });
+  };
+
   // Keyboard shortcuts & arrow-key button focus navigation (ArrowUp/Down/Left/Right)
   useEffect(() => {
     const getFocusableButtons = (): HTMLElement[] => {
@@ -391,11 +403,18 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
     };
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || customerEditOpen || printModalOpen) return;
+      if (e.defaultPrevented || customerEditOpen || printModalOpen || versionHistoryOpen) return;
 
       // Ignore if a nested Radix menu/dialog is open
       const openMenus = document.querySelectorAll('[role="menu"], [data-radix-portal] [data-state="open"]');
       if (openMenus.length > 0) return;
+
+      if (e.key === "F3" && canEditBill) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleEditBill();
+        return;
+      }
 
       if (e.altKey && e.key.toLowerCase() === "p") {
         e.preventDefault();
@@ -971,6 +990,17 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
                   Sale Return
                 </span>
               )}
+              {bill.isEdited && (
+                <button
+                  type="button"
+                  onClick={() => setVersionHistoryOpen(true)}
+                  className="bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-400 text-[10px] font-black px-2 py-0.5 rounded uppercase tracking-wide cursor-pointer inline-flex items-center gap-1"
+                  title={`Bill edited ${bill.editCount || 1} time(s). Click to view version history.`}
+                >
+                  <History className="h-3 w-3" />
+                  EDITED v{(bill.editCount || 1) + 1}
+                </button>
+              )}
             </div>
             <p className="text-[11px] font-medium text-muted-foreground leading-tight mt-0.5">
               {isReturn ? "Sale Return Details & Item Breakdown" : "Sale Voucher Details & Item Breakdown"}
@@ -1337,6 +1367,30 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {bill.isEdited && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setVersionHistoryOpen(true)}
+              className="h-7 px-2.5 text-xs font-medium border-amber-300 text-amber-800 dark:text-amber-300 hover:bg-amber-100/70 focus:ring-2 focus:ring-primary focus:ring-offset-1 focus:outline-none"
+            >
+              <History className="h-3.5 w-3.5 mr-1" />
+              History
+            </Button>
+          )}
+          {canEditBill && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleEditBill}
+              className="h-7 px-2.5 text-xs bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold shadow-xs focus:ring-2 focus:ring-amber-400 focus:ring-offset-1 focus:outline-none"
+              title="Edit this sale bill (F3)"
+            >
+              <Pencil className="h-3.5 w-3.5 mr-1" />
+              Edit (F3)
+            </Button>
+          )}
           {!isEmployee && bill.status === "pending" && (
             <>
               <Button
@@ -1610,6 +1664,15 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
             billColor: session?.billColor,
             signature: session?.signature,
           }}
+        />
+      )}
+
+      {versionHistoryOpen && (
+        <BillVersionHistoryModal
+          open={versionHistoryOpen}
+          billId={bill.id}
+          billNumber={bill.number}
+          onClose={() => setVersionHistoryOpen(false)}
         />
       )}
     </>

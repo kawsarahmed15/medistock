@@ -32,7 +32,7 @@ router.get("/pending-count", async (req, res, next) => {
 router.get("/", async (req, res, next) => {
   try {
     const statusParam = req.query.status ? String(req.query.status).trim().toLowerCase() : null;
-    let query = `SELECT b.id, b.number, b.customer_name, b.customer_phone, b.customer_address, b.customer_drug_lic_no, b.customer_gstin, b.customer_notes, b.cashier, b.payment_method, b.advance_amount, b.advance_payment_method, b.subtotal, b.tax, b.discount, b.total, b.status, b.created_by_role, b.created_by_name, b.employee_id, b.challan_id, b.challan_number, b.approved_at, b.approved_by, b.created_at,
+    let query = `SELECT b.id, b.number, b.customer_name, b.customer_phone, b.customer_address, b.customer_drug_lic_no, b.customer_gstin, b.customer_notes, b.cashier, b.payment_method, b.advance_amount, b.advance_payment_method, b.subtotal, b.tax, b.discount, b.total, b.status, b.created_by_role, b.created_by_name, b.employee_id, b.challan_id, b.challan_number, b.approved_at, b.approved_by, b.edit_count, b.is_edited, b.last_edited_at, b.last_edited_by, b.created_at,
               u.pharmacy_name, u.pharmacy_phone, u.pharmacy_address, u.gst_number AS pharmacy_gst_number, u.drug_lic_no AS pharmacy_drug_lic_no
        FROM bills b
        LEFT JOIN users u ON b.user_id = u.id
@@ -289,7 +289,7 @@ router.delete("/drafts", async (req, res, next) => {
 router.get("/:id", async (req, res, next) => {
   try {
     let query = `SELECT b.id, b.number, b.customer_name, b.customer_phone, b.customer_address, b.customer_drug_lic_no, b.customer_gstin, b.customer_notes, b.cashier, b.payment_method, b.advance_amount, b.advance_payment_method,
-              b.subtotal, b.tax, b.discount, b.total, b.status, b.created_by_role, b.created_by_name, b.employee_id, b.challan_id, b.challan_number, b.approved_at, b.approved_by, b.created_at,
+              b.subtotal, b.tax, b.discount, b.total, b.status, b.created_by_role, b.created_by_name, b.employee_id, b.challan_id, b.challan_number, b.approved_at, b.approved_by, b.edit_count, b.is_edited, b.last_edited_at, b.last_edited_by, b.created_at,
               u.pharmacy_name, u.pharmacy_phone, u.pharmacy_address, u.gst_number AS pharmacy_gst_number, u.drug_lic_no AS pharmacy_drug_lic_no
        FROM bills b
        LEFT JOIN users u ON b.user_id = u.id
@@ -1031,7 +1031,7 @@ router.post("/", async (req, res, next) => {
 
     const [rows] = await pool.query(
       `SELECT b.id, b.number, b.customer_name, b.customer_phone, b.customer_address, b.customer_drug_lic_no, b.customer_gstin, b.customer_notes, b.cashier, b.payment_method,
-              b.advance_amount, b.advance_payment_method, b.subtotal, b.tax, b.discount, b.total, b.status, b.created_by_role, b.created_by_name, b.employee_id, b.approved_at, b.approved_by, b.created_at,
+              b.advance_amount, b.advance_payment_method, b.subtotal, b.tax, b.discount, b.total, b.status, b.created_by_role, b.created_by_name, b.employee_id, b.approved_at, b.approved_by, b.edit_count, b.is_edited, b.last_edited_at, b.last_edited_by, b.created_at,
               u.pharmacy_name, u.pharmacy_phone, u.pharmacy_address, u.gst_number AS pharmacy_gst_number, u.drug_lic_no AS pharmacy_drug_lic_no
        FROM bills b
        LEFT JOIN users u ON b.user_id = u.id
@@ -1040,6 +1040,695 @@ router.post("/", async (req, res, next) => {
       [req.auth.userId, created.id],
     );
     res.status(201).json({ ...rows[0], items: [] });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get("/:id/versions", async (req, res, next) => {
+  try {
+    const billId = req.params.id;
+    let billQuery = `SELECT id, number, edit_count, is_edited FROM bills WHERE user_id = ? AND id = ?`;
+    const billParams = [req.auth.userId, billId];
+
+    if (req.auth.isEmployee) {
+      const empName = req.auth.employeeName || req.auth.name;
+      if (req.auth.employeeId) {
+        billQuery += ` AND (employee_id = ? OR created_by_name = ? OR cashier = ?)`;
+        billParams.push(req.auth.employeeId, empName, empName);
+      } else {
+        billQuery += ` AND (created_by_name = ? OR cashier = ?)`;
+        billParams.push(empName, empName);
+      }
+    }
+
+    const [billRows] = await pool.query(`${billQuery} LIMIT 1`, billParams);
+    if (billRows.length === 0) {
+      throw buildApiError(404, "Bill not found");
+    }
+
+    const [rows] = await pool.query(
+      `SELECT id, version_number, snapshot, edit_reason, edited_by, created_at
+       FROM bill_versions
+       WHERE user_id = ? AND bill_id = ?
+       ORDER BY version_number DESC`,
+      [req.auth.userId, billId]
+    );
+
+    const versions = rows.map((r) => {
+      let snapshot = null;
+      try {
+        snapshot = typeof r.snapshot === "string" ? JSON.parse(r.snapshot) : r.snapshot;
+      } catch {
+        snapshot = null;
+      }
+      return {
+        id: r.id,
+        versionNumber: Number(r.version_number || 1),
+        editReason: r.edit_reason || null,
+        editedBy: r.edited_by || null,
+        createdAt: r.created_at,
+        snapshot,
+      };
+    });
+
+    res.json({
+      billId: billRows[0].id,
+      invoiceNo: billRows[0].number,
+      editCount: Number(billRows[0].edit_count || 0),
+      isEdited: Boolean(billRows[0].is_edited),
+      versions,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+async function resolveBillItemProductId(conn, userId, item) {
+  const rawId =
+    (item.productId && String(item.productId).trim()) ||
+    (item.product_id && String(item.product_id).trim()) ||
+    null;
+
+  if (rawId) {
+    const [pCheck] = await conn.query(
+      "SELECT id FROM products WHERE user_id = ? AND id = ? LIMIT 1",
+      [userId, rawId]
+    );
+    if (pCheck.length > 0) return pCheck[0].id;
+
+    const [bCheck] = await conn.query(
+      "SELECT b.product_id FROM product_batches b JOIN products p ON b.product_id = p.id WHERE p.user_id = ? AND b.id = ? LIMIT 1",
+      [userId, rawId]
+    );
+    if (bCheck.length > 0) return bCheck[0].product_id;
+  }
+
+  if (item.name) {
+    const [pMatch] = await conn.query(
+      "SELECT id FROM products WHERE user_id = ? AND LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1",
+      [userId, String(item.name).trim()]
+    );
+    if (pMatch.length > 0) return pMatch[0].id;
+  }
+
+  if (item.batch) {
+    const [bMatch] = await conn.query(
+      "SELECT b.product_id FROM product_batches b JOIN products p ON b.product_id = p.id WHERE p.user_id = ? AND LOWER(TRIM(b.batch_no)) = LOWER(TRIM(?)) LIMIT 1",
+      [userId, String(item.batch).trim()]
+    );
+    if (bMatch.length > 0) return bMatch[0].product_id;
+  }
+
+  return null;
+}
+
+async function applyEditStockReturn(conn, userId, targetProductId, item, returnQty, invoiceNo, notes) {
+  if (!targetProductId || returnQty <= 0) return;
+
+  const itemBatchNo = item.batch ? String(item.batch).trim() : "DEFAULT";
+  const [existingBatch] = await conn.query(
+    `SELECT id FROM product_batches WHERE product_id = ? AND LOWER(TRIM(batch_no)) = LOWER(TRIM(?)) LIMIT 1`,
+    [targetProductId, itemBatchNo]
+  );
+
+  if (existingBatch.length > 0) {
+    await conn.query(
+      `UPDATE product_batches SET available_qty = available_qty + ?, sku = COALESCE(sku, ?) WHERE id = ?`,
+      [returnQty, item.sku || null, existingBatch[0].id]
+    );
+  } else {
+    const newBatchId = generateId();
+    await conn.query(
+      `INSERT INTO product_batches (id, product_id, batch_no, expiry_date, purchase_price, mrp, selling_price, available_qty, sku)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        newBatchId,
+        targetProductId,
+        itemBatchNo,
+        item.expiry ? String(item.expiry).slice(0, 10) : "2030-12-31",
+        Number(item.costPrice || item.cost_price || 0),
+        Number(item.mrp || 0),
+        Number(item.price || 0),
+        returnQty,
+        item.sku || null,
+      ]
+    );
+  }
+
+  const [sumRows] = await conn.query(
+    "SELECT COALESCE(SUM(available_qty), 0) AS total FROM product_batches WHERE product_id = ?",
+    [targetProductId]
+  );
+  const nextStock = Number(sumRows[0]?.total || 0);
+
+  try {
+    await conn.query(
+      `INSERT INTO product_history (id, user_id, product_id, action, quantity, balance, notes, invoice_no)
+       VALUES (?, ?, ?, 'return', ?, ?, ?, ?)`,
+      [generateId(), userId, targetProductId, returnQty, nextStock, notes, invoiceNo]
+    );
+  } catch (histErr) {
+    console.warn("Product history edit-return log skipped:", histErr.message);
+  }
+}
+
+async function applyEditStockDeduction(conn, userId, targetProductId, item, deductQty, invoiceNo, notes) {
+  if (!targetProductId || deductQty <= 0) return;
+
+  let batches = [];
+  if (item.batch) {
+    const [bMatch] = await conn.query(
+      "SELECT id, batch_no, available_qty FROM product_batches WHERE product_id = ? AND LOWER(TRIM(batch_no)) = LOWER(TRIM(?)) LIMIT 1",
+      [targetProductId, String(item.batch).trim()]
+    );
+    batches = bMatch;
+  }
+
+  if (batches.length === 0) {
+    const [allBatches] = await conn.query(
+      "SELECT id, batch_no, available_qty FROM product_batches WHERE product_id = ? ORDER BY (available_qty > 0) DESC, expiry_date ASC",
+      [targetProductId]
+    );
+    batches = allBatches;
+  }
+
+  let remainingToDec = deductQty;
+  for (let idx = 0; idx < batches.length; idx++) {
+    const b = batches[idx];
+    if (remainingToDec <= 0) break;
+
+    if (idx === batches.length - 1 && remainingToDec > Number(b.available_qty || 0)) {
+      const nextQty = Math.max(0, Number(b.available_qty || 0) - remainingToDec);
+      await conn.query("UPDATE product_batches SET available_qty = ? WHERE id = ?", [nextQty, b.id]);
+      remainingToDec = 0;
+    } else {
+      const toDec = Math.min(Number(b.available_qty || 0), remainingToDec);
+      if (toDec > 0) {
+        const nextQty = Number(b.available_qty || 0) - toDec;
+        await conn.query("UPDATE product_batches SET available_qty = ? WHERE id = ?", [Math.max(0, nextQty), b.id]);
+        remainingToDec -= toDec;
+      }
+    }
+  }
+
+  const [sumRows] = await conn.query(
+    "SELECT COALESCE(SUM(available_qty), 0) AS total FROM product_batches WHERE product_id = ?",
+    [targetProductId]
+  );
+  const nextStock = Number(sumRows[0]?.total || 0);
+
+  try {
+    await conn.query(
+      `INSERT INTO product_history (id, user_id, product_id, action, quantity, balance, notes, invoice_no)
+       VALUES (?, ?, ?, 'sale', ?, ?, ?, ?)`,
+      [generateId(), userId, targetProductId, deductQty, nextStock, notes, invoiceNo]
+    );
+  } catch (histErr) {
+    console.warn("Product history edit-sale log skipped:", histErr.message);
+  }
+}
+
+router.put("/:id", requireAdminOnly, async (req, res, next) => {
+  try {
+    const billId = req.params.id;
+    const body = req.body || {};
+    const rawItems = Array.isArray(body.items) ? body.items : [];
+    const items = rawItems.filter((it) => it && !it.isReturnItem && !it.is_return_item && Number(it.qty || 0) >= 0);
+
+    if (items.length === 0) {
+      throw buildApiError(400, "Bill must contain at least one product item.");
+    }
+
+    let customerPhone = (body.customerPhone || "").trim();
+    let s = customerPhone.replace(/^(\+91|\+ 91)\s*[-\s]?/, "");
+    let phoneDigits = s.replace(/\D/g, "");
+    if (phoneDigits.length === 12 && phoneDigits.startsWith("91")) {
+      phoneDigits = phoneDigits.slice(2);
+    } else if (phoneDigits.length === 11 && phoneDigits.startsWith("0")) {
+      phoneDigits = phoneDigits.slice(1);
+    }
+    phoneDigits = phoneDigits.slice(0, 10);
+    if (phoneDigits.length === 10) {
+      customerPhone = `+91 ${phoneDigits}`;
+    } else {
+      customerPhone = null;
+    }
+
+    const cName = (body.customerName || "").trim();
+    const isWalkIn = !cName || ["walk-in customer", "walk-in", "walkin"].includes(cName.toLowerCase());
+
+    if (body.paymentMethod === "credit" && (isWalkIn || !customerPhone)) {
+      throw buildApiError(400, "Credit sales require a registered customer with name and phone number. Walk-in customers can only pay with Cash or Online.");
+    }
+
+    const actorName = req.auth.employeeName || req.auth.name || "Admin";
+    const editReason = body.editReason ? String(body.editReason).trim().slice(0, 255) : "Bill edited from Sale Entry";
+
+    await withTransaction(async (conn) => {
+      const [billRows] = await conn.query(
+        `SELECT * FROM bills WHERE id = ? AND user_id = ? LIMIT 1 FOR UPDATE`,
+        [billId, req.auth.userId]
+      );
+      const existingBill = billRows[0];
+      if (!existingBill) {
+        throw buildApiError(404, "Bill not found");
+      }
+      if (String(existingBill.number || "").startsWith("SR-")) {
+        throw buildApiError(400, "Sale Return vouchers cannot be edited.");
+      }
+      if (existingBill.status === "rejected") {
+        throw buildApiError(400, "Rejected bills cannot be edited.");
+      }
+
+      const [oldItems] = await conn.query(
+        `SELECT product_id, name, sku, price, cost_price, qty, tax_percent, mrp, batch, pack, expiry, free_qty, conversion_factor
+         FROM bill_items
+         WHERE user_id = ? AND bill_id = ?`,
+        [req.auth.userId, billId]
+      );
+
+      // Protect against reducing items below already-returned quantities via separate SR- bills
+      const [linkedReturns] = await conn.query(
+        `SELECT id, number, customer_notes
+         FROM bills
+         WHERE user_id = ? AND number LIKE 'SR-%' AND (status IS NULL OR status != 'rejected')`,
+        [req.auth.userId]
+      );
+      const matchingReturns = linkedReturns.filter((rb) => {
+        const notes = String(rb.customer_notes || "").trim();
+        return notes.includes(String(existingBill.number).trim()) || notes.includes(String(existingBill.id).trim());
+      });
+      if (matchingReturns.length > 0) {
+        const rIds = matchingReturns.map((r) => r.id);
+        const rPh = rIds.map(() => "?").join(",");
+        const [retItems] = await conn.query(
+          `SELECT product_id, name, batch, qty, free_qty FROM bill_items WHERE user_id = ? AND bill_id IN (${rPh})`,
+          [req.auth.userId, ...rIds]
+        );
+
+        const returnedFloorMap = new Map();
+        for (const ri of retItems) {
+          const pid = await resolveBillItemProductId(conn, req.auth.userId, ri);
+          const batchKey = String(ri.batch || "").trim().toUpperCase();
+          const key = `${pid || String(ri.name || "").trim().toLowerCase()}::${batchKey}`;
+          returnedFloorMap.set(key, Number(((returnedFloorMap.get(key) || 0) + Math.abs(Number(ri.qty || 0))).toFixed(4)));
+        }
+
+        const newQtyMap = new Map();
+        for (const ni of items) {
+          const pid = await resolveBillItemProductId(conn, req.auth.userId, ni);
+          const batchKey = String(ni.batch || "").trim().toUpperCase();
+          const key = `${pid || String(ni.name || "").trim().toLowerCase()}::${batchKey}`;
+          newQtyMap.set(key, Number(((newQtyMap.get(key) || 0) + Math.abs(Number(ni.qty || 0))).toFixed(4)));
+        }
+
+        for (const [key, minQty] of returnedFloorMap.entries()) {
+          const nextQty = newQtyMap.get(key) || 0;
+          if (nextQty + 0.0001 < minQty) {
+            throw buildApiError(
+              400,
+              `Cannot reduce or remove an item below its already-returned quantity (${minQty}) linked to Sale Return voucher(s).`
+            );
+          }
+        }
+      }
+
+      const prevVersionNumber = Number(existingBill.edit_count || 0) + 1;
+      const snapshotObj = {
+        id: existingBill.id,
+        number: existingBill.number,
+        customerName: existingBill.customer_name,
+        customerPhone: existingBill.customer_phone,
+        customerAddress: existingBill.customer_address,
+        customerDrugLicNo: existingBill.customer_drug_lic_no,
+        customerGstin: existingBill.customer_gstin,
+        customerNotes: existingBill.customer_notes,
+        cashier: existingBill.cashier,
+        paymentMethod: existingBill.payment_method,
+        advanceAmount: Number(existingBill.advance_amount || 0),
+        advancePaymentMethod: existingBill.advance_payment_method || "cash",
+        subtotal: Number(existingBill.subtotal || 0),
+        tax: Number(existingBill.tax || 0),
+        discount: Number(existingBill.discount || 0),
+        total: Number(existingBill.total || 0),
+        status: existingBill.status,
+        createdAt: existingBill.created_at,
+        items: oldItems.map((it) => ({
+          productId: it.product_id,
+          name: it.name,
+          sku: it.sku,
+          price: Number(it.price || 0),
+          costPrice: it.cost_price != null ? Number(it.cost_price) : null,
+          qty: Number(it.qty || 0),
+          freeQty: Number(it.free_qty || 0),
+          taxPercent: Number(it.tax_percent || 0),
+          mrp: it.mrp != null ? Number(it.mrp) : null,
+          batch: it.batch,
+          pack: it.pack,
+          expiry: it.expiry ? String(it.expiry).slice(0, 10) : null,
+          conversionFactor: Number(it.conversion_factor || 1),
+        })),
+      };
+
+      await conn.query(
+        `INSERT INTO bill_versions (id, bill_id, user_id, version_number, snapshot, edit_reason, edited_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          generateId(),
+          billId,
+          req.auth.userId,
+          prevVersionNumber,
+          JSON.stringify(snapshotObj),
+          editReason,
+          actorName,
+        ]
+      );
+
+      // Apply stock deltas ONLY for non-pending bills (pending bills deduct stock on admin approval)
+      const shouldAdjustStock = existingBill.status !== "pending";
+      const nextDisplayVersion = prevVersionNumber + 1;
+
+      if (shouldAdjustStock) {
+        const oldMap = new Map();
+        for (const it of oldItems) {
+          const targetProductId = await resolveBillItemProductId(conn, req.auth.userId, it);
+          if (!targetProductId) continue;
+          const batchKey = String(it.batch || "DEFAULT").trim().toUpperCase();
+          const key = `${targetProductId}::${batchKey}`;
+          const totalQty = Math.abs(Number(it.qty || 0)) + Math.abs(Number(it.free_qty || 0));
+          const prev = oldMap.get(key);
+          if (prev) {
+            prev.totalQty = Number((prev.totalQty + totalQty).toFixed(4));
+          } else {
+            oldMap.set(key, { targetProductId, batchKey, totalQty: Number(totalQty.toFixed(4)), item: it });
+          }
+        }
+
+        const newMap = new Map();
+        for (const it of items) {
+          const targetProductId = await resolveBillItemProductId(conn, req.auth.userId, it);
+          if (!targetProductId) continue;
+          const batchKey = String(it.batch || "DEFAULT").trim().toUpperCase();
+          const key = `${targetProductId}::${batchKey}`;
+          const totalQty = Math.abs(Number(it.qty || 0)) + Math.abs(Number(it.freeQty || it.free_qty || 0));
+          const prev = newMap.get(key);
+          if (prev) {
+            prev.totalQty = Number((prev.totalQty + totalQty).toFixed(4));
+          } else {
+            newMap.set(key, { targetProductId, batchKey, totalQty: Number(totalQty.toFixed(4)), item: it });
+          }
+        }
+
+        const returnDeltas = [];
+        const deductDeltas = [];
+        const restoredByProduct = new Map();
+        const deductByProduct = new Map();
+
+        const allKeys = new Set([...oldMap.keys(), ...newMap.keys()]);
+        for (const key of allKeys) {
+          const oldEntry = oldMap.get(key);
+          const newEntry = newMap.get(key);
+          const oldQty = oldEntry ? oldEntry.totalQty : 0;
+          const newQty = newEntry ? newEntry.totalQty : 0;
+          const diff = Number((newQty - oldQty).toFixed(4));
+
+          if (diff < -0.0001) {
+            const returnQty = Number(Math.abs(diff).toFixed(4));
+            const targetProductId = oldEntry.targetProductId;
+            const isFullRemove = !newEntry || newQty <= 0;
+            returnDeltas.push({
+              targetProductId,
+              item: oldEntry.item,
+              returnQty,
+              isFullRemove,
+            });
+            restoredByProduct.set(
+              targetProductId,
+              Number(((restoredByProduct.get(targetProductId) || 0) + returnQty).toFixed(4))
+            );
+          } else if (diff > 0.0001) {
+            const deductQty = Number(diff.toFixed(4));
+            const targetProductId = newEntry.targetProductId;
+            const isNewAdd = !oldEntry || oldQty <= 0;
+            deductDeltas.push({
+              targetProductId,
+              item: newEntry.item,
+              deductQty,
+              isNewAdd,
+            });
+            const prevReq = deductByProduct.get(targetProductId) || { qty: 0, name: newEntry.item.name };
+            deductByProduct.set(targetProductId, {
+              qty: Number((prevReq.qty + deductQty).toFixed(4)),
+              name: newEntry.item.name || prevReq.name,
+            });
+          }
+        }
+
+        // Validate available stock for net additions BEFORE mutating any batch
+        for (const [targetProductId, reqInfo] of deductByProduct.entries()) {
+          const [stockRows] = await conn.query(
+            "SELECT COALESCE(SUM(available_qty), 0) AS total_physical FROM product_batches WHERE product_id = ?",
+            [targetProductId]
+          );
+          const totalPhysical = Math.max(0, Number(stockRows[0]?.total_physical || 0));
+
+          const [lockedRows] = await conn.query(
+            "SELECT COALESCE(SUM(qty), 0) AS total_locked FROM draft_bill_items WHERE user_id = ? AND product_id = ?",
+            [req.auth.userId, targetProductId]
+          );
+          const totalDraftLocked = Math.max(0, Number(lockedRows[0]?.total_locked || 0));
+
+          const [reservedRows] = await conn.query(
+            `SELECT COALESCE(SUM(remaining_qty), 0) AS total_reserved
+             FROM stock_reservations
+             WHERE user_id = ? AND product_id = ? AND status = 'active' AND remaining_qty > 0`,
+            [req.auth.userId, targetProductId]
+          );
+          const totalReserved = Math.max(0, Number(reservedRows[0]?.total_reserved || 0));
+
+          const restoredNow = restoredByProduct.get(targetProductId) || 0;
+          const availableForEdit = Math.max(0, totalPhysical + restoredNow - totalDraftLocked - totalReserved);
+
+          if (reqInfo.qty > availableForEdit + 0.0001) {
+            throw buildApiError(
+              400,
+              `Cannot update bill: Insufficient stock for "${reqInfo.name}". Need ${reqInfo.qty} more unit(s), but only ${availableForEdit} available.`
+            );
+          }
+        }
+
+        // 1. Restore removed / reduced products using Sale Return logic (action = 'return')
+        for (const rd of returnDeltas) {
+          const note = rd.isFullRemove
+            ? `Sale return (removed via Edit Bill #${existingBill.number} v${nextDisplayVersion})`
+            : `Sale return (qty reduced via Edit Bill #${existingBill.number} v${nextDisplayVersion})`;
+          await applyEditStockReturn(
+            conn,
+            req.auth.userId,
+            rd.targetProductId,
+            rd.item,
+            rd.returnQty,
+            existingBill.number,
+            note
+          );
+        }
+
+        // 2. Deduct added / increased products using Sale logic (action = 'sale')
+        for (const dd of deductDeltas) {
+          const note = dd.isNewAdd
+            ? `Sale (added via Edit Bill #${existingBill.number} v${nextDisplayVersion})`
+            : `Sale (qty increased via Edit Bill #${existingBill.number} v${nextDisplayVersion})`;
+          await applyEditStockDeduction(
+            conn,
+            req.auth.userId,
+            dd.targetProductId,
+            dd.item,
+            dd.deductQty,
+            existingBill.number,
+            note
+          );
+        }
+      }
+
+      // Compute totals identically to POST /
+      const [userRows] = await conn.query("SELECT role FROM users WHERE id = ? LIMIT 1", [req.auth.userId]);
+      const isRetailRole = (userRows[0]?.role || "retailer") === "retailer";
+
+      let calcSubtotal = 0;
+      let calcTax = 0;
+      let grossTotal = 0;
+
+      for (const item of items) {
+        const itemQty = Number(item.qty || 0);
+        const itemPrice = Number(item.price || 0);
+        const itemTaxPercent = Number(item.taxPercent || item.tax_percent || 0);
+        const lineGross = Number((itemQty * itemPrice).toFixed(2));
+        grossTotal += lineGross;
+
+        if (isRetailRole) {
+          const taxable = itemTaxPercent > 0 ? Number((lineGross / (1 + itemTaxPercent / 100)).toFixed(2)) : lineGross;
+          calcSubtotal += taxable;
+          calcTax += Number((lineGross - taxable).toFixed(2));
+        } else {
+          calcSubtotal += lineGross;
+          calcTax += (lineGross * itemTaxPercent) / 100;
+        }
+      }
+
+      calcSubtotal = Number(calcSubtotal.toFixed(2));
+      calcTax = Number(calcTax.toFixed(2));
+      const discountVal = Number(body.discount || 0);
+      const calcTotal = isRetailRole
+        ? Number(Math.max(0, grossTotal - discountVal).toFixed(2))
+        : Number(Math.max(0, calcSubtotal + calcTax - discountVal).toFixed(2));
+
+      const billSubtotal = body.subtotal != null ? Number(Number(body.subtotal).toFixed(2)) : calcSubtotal;
+      const billTax = body.tax != null ? Number(Number(body.tax).toFixed(2)) : calcTax;
+      const billTotal = body.total != null ? Number(Number(body.total).toFixed(2)) : calcTotal;
+
+      // Replace bill_items
+      await conn.query(`DELETE FROM bill_items WHERE user_id = ? AND bill_id = ?`, [req.auth.userId, billId]);
+
+      for (const item of items) {
+        const itemConv = Number(item.conversionFactor || item.conversion_factor || 1) || 1;
+        await conn.query(
+          `INSERT INTO bill_items (id, bill_id, user_id, product_id, name, sku, price, cost_price, qty, tax_percent, mrp, batch, pack, expiry, free_qty, conversion_factor)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            generateId(),
+            billId,
+            req.auth.userId,
+            item.productId || item.product_id || null,
+            item.name,
+            item.sku || null,
+            Number(item.price || 0),
+            item.costPrice == null ? null : Number(item.costPrice),
+            Number(item.qty || 0),
+            Number(item.taxPercent || item.tax_percent || 0),
+            item.mrp == null || item.mrp === "" ? null : Number(item.mrp),
+            item.batch ? String(item.batch).trim() : null,
+            item.pack ? String(item.pack).trim() : null,
+            item.expiry ? String(item.expiry).slice(0, 10) : null,
+            Number(item.freeQty || item.free_qty || 0),
+            itemConv,
+          ]
+        );
+      }
+
+      // Update bill header & edit audit fields
+      await conn.query(
+        `UPDATE bills
+         SET customer_name = ?,
+             customer_phone = ?,
+             customer_address = ?,
+             customer_drug_lic_no = ?,
+             customer_gstin = ?,
+             customer_notes = ?,
+             payment_method = ?,
+             advance_amount = ?,
+             advance_payment_method = ?,
+             subtotal = ?,
+             tax = ?,
+             discount = ?,
+             total = ?,
+             edit_count = edit_count + 1,
+             is_edited = 1,
+             last_edited_at = NOW(),
+             last_edited_by = ?
+         WHERE user_id = ? AND id = ?`,
+        [
+          body.customerName || null,
+          customerPhone || null,
+          body.customerAddress || null,
+          body.customerDrugLicNo ? String(body.customerDrugLicNo).trim().toUpperCase() : null,
+          body.customerGstin ? String(body.customerGstin).trim().toUpperCase() : null,
+          body.customerNotes || null,
+          ["cash", "online", "credit"].includes(body.paymentMethod) ? body.paymentMethod : existingBill.payment_method,
+          Number(body.advanceAmount || 0),
+          ["cash", "online"].includes(body.advancePaymentMethod) ? body.advancePaymentMethod : (existingBill.advance_payment_method || "cash"),
+          billSubtotal,
+          billTax,
+          discountVal,
+          billTotal,
+          actorName,
+          req.auth.userId,
+          billId,
+        ]
+      );
+
+      // Update customer product prices (same convention as POST /)
+      if ((cName && !isWalkIn) || customerPhone) {
+        for (const item of items) {
+          const itemPrice = Number(item.price || 0);
+          const rawItemName = (item.name || "").trim();
+          if (itemPrice > 0 && rawItemName) {
+            try {
+              let existing = [];
+              if (cName && !isWalkIn) {
+                [existing] = await conn.query(
+                  `SELECT id FROM customer_product_prices 
+                   WHERE user_id = ? AND LOWER(TRIM(customer_name)) = LOWER(TRIM(?)) AND LOWER(TRIM(product_name)) = LOWER(TRIM(?)) LIMIT 1`,
+                  [req.auth.userId, cName, rawItemName]
+                );
+              }
+              const cleanDigits = customerPhone ? customerPhone.replace(/\D/g, "").slice(-10) : "";
+              if (existing.length === 0 && cleanDigits.length === 10) {
+                [existing] = await conn.query(
+                  `SELECT id FROM customer_product_prices 
+                   WHERE user_id = ? AND (customer_phone = ? OR RIGHT(REGEXP_REPLACE(customer_phone, '[^0-9]', ''), 10) = ?) AND LOWER(TRIM(product_name)) = LOWER(TRIM(?)) LIMIT 1`,
+                  [req.auth.userId, customerPhone, cleanDigits, rawItemName]
+                );
+              }
+              if (existing.length > 0) {
+                await conn.query(
+                  `UPDATE customer_product_prices 
+                   SET last_price = ?, last_bill_number = ?, product_id = ?, customer_phone = COALESCE(?, customer_phone), updated_at = NOW()
+                   WHERE id = ?`,
+                  [itemPrice, existingBill.number, item.productId || null, customerPhone || null, existing[0].id]
+                );
+              } else {
+                await conn.query(
+                  `INSERT INTO customer_product_prices 
+                   (id, user_id, customer_name, customer_phone, product_id, product_name, last_price, last_bill_number)
+                   VALUES (UUID(), ?, ?, ?, ?, ?, ?, ?)`,
+                  [req.auth.userId, cName || "Customer", customerPhone || null, item.productId || null, rawItemName, itemPrice, existingBill.number]
+                );
+              }
+            } catch (priceErr) {
+              console.warn("Failed to update customer product price on edit:", priceErr.message);
+            }
+          }
+        }
+      }
+    });
+
+    const [updatedRows] = await pool.query(
+      `SELECT b.id, b.number, b.customer_name, b.customer_phone, b.customer_address, b.customer_drug_lic_no, b.customer_gstin, b.customer_notes, b.cashier, b.payment_method,
+              b.advance_amount, b.advance_payment_method, b.subtotal, b.tax, b.discount, b.total, b.status, b.created_by_role, b.created_by_name, b.employee_id, b.challan_id, b.challan_number, b.approved_at, b.approved_by, b.edit_count, b.is_edited, b.last_edited_at, b.last_edited_by, b.created_at,
+              u.pharmacy_name, u.pharmacy_phone, u.pharmacy_address, u.gst_number AS pharmacy_gst_number, u.drug_lic_no AS pharmacy_drug_lic_no
+       FROM bills b
+       LEFT JOIN users u ON b.user_id = u.id
+       WHERE b.user_id = ? AND b.id = ?
+       LIMIT 1`,
+      [req.auth.userId, billId]
+    );
+    const [updatedItems] = await pool.query(
+      `SELECT bill_id, product_id, name, sku, price, cost_price, qty, tax_percent, mrp, batch, pack, expiry, free_qty, conversion_factor
+       FROM bill_items
+       WHERE user_id = ? AND bill_id = ?`,
+      [req.auth.userId, billId]
+    );
+    for (const item of updatedItems) {
+      item.qty = Number(item.qty || 0);
+      item.price = Number(item.price || 0);
+      item.free_qty = Number(item.free_qty || 0);
+      item.tax_percent = Number(item.tax_percent || 0);
+    }
+
+    const billData = { ...updatedRows[0], items: updatedItems };
+    await attachReturnsToBills(pool, req.auth.userId, [billData]);
+    res.json(billData);
   } catch (error) {
     next(error);
   }

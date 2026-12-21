@@ -20,6 +20,8 @@ import {
   Package,
   UserRound,
   X,
+  Pencil,
+  History,
 } from "lucide-react";
 import { billsStore, type Bill } from "@/lib/storage";
 import { useAuth } from "@/lib/auth-context";
@@ -27,6 +29,7 @@ import { useCart, type DraftBill } from "@/lib/cart-context";
 import { usePersistentSearch } from "@/lib/use-persistent-search";
 import { DraftBillsDialog } from "@/components/draft-bills-dialog";
 import { SaleVoucherView } from "@/components/sale-voucher-view";
+import { BillVersionHistoryModal } from "@/components/bill-version-history-modal";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -105,6 +108,23 @@ function BillsPage() {
 
   const [selectedVoucherBill, setSelectedVoucherBill] = useState<Bill | null>(null);
   const selectedVoucherIdRef = useRef<string | null>(null);
+  const [historyBill, setHistoryBill] = useState<Bill | null>(null);
+
+  const handleEditBill = (b: Bill, e?: React.MouseEvent) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    if (b.number.startsWith("SR-")) {
+      toast.error("Sale Return vouchers cannot be edited.");
+      return;
+    }
+    if (b.status === "rejected") {
+      toast.error("Rejected bills cannot be edited.");
+      return;
+    }
+    void routerNavigate({ to: "/cart", search: { editId: b.id } });
+  };
 
   const openBillDetails = (b: Bill, idx?: number) => {
     try {
@@ -549,7 +569,7 @@ function BillsPage() {
         (tgt.tagName === "INPUT" || tgt.tagName === "TEXTAREA" || tgt.isContentEditable) &&
         !isSearchBox;
 
-      if (isOtherField || isReturnDialogOpen || Boolean(selectedVoucherBill)) {
+      if (isOtherField || isReturnDialogOpen || Boolean(selectedVoucherBill) || Boolean(historyBill)) {
         return;
       }
       if (filtered.length === 0) return;
@@ -582,11 +602,17 @@ function BillsPage() {
           e.preventDefault();
           void handleDownload(b, { preventDefault() {}, stopPropagation() {} } as React.MouseEvent);
         }
+      } else if (!isSearchBox && e.key === "F3" && !session?.isEmployee) {
+        const b = filtered[focusedIdx];
+        if (b && !b.number.startsWith("SR-") && b.status !== "rejected") {
+          e.preventDefault();
+          handleEditBill(b);
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [filtered, focusedIdx, routerNavigate, isReturnDialogOpen, selectedVoucherBill]);
+  }, [filtered, focusedIdx, routerNavigate, isReturnDialogOpen, selectedVoucherBill, historyBill, session?.isEmployee]);
 
   if (loading && bills.length === 0) return <TableSkeleton cols={7} />;
 
@@ -606,6 +632,11 @@ function BillsPage() {
             Tip: use <kbd className="px-1 rounded border bg-muted">↑</kbd>
             <kbd className="px-1 rounded border bg-muted ml-1">↓</kbd> to move,
             <kbd className="px-1 rounded border bg-muted ml-1">Enter</kbd> to open,
+            {!session?.isEmployee && (
+              <>
+                <kbd className="px-1 rounded border bg-muted ml-1">F3</kbd> to edit,
+              </>
+            )}
             <kbd className="px-1 rounded border bg-muted ml-1">D</kbd> to download PDF.
           </p>
         </div>
@@ -869,6 +900,19 @@ function BillsPage() {
                           Sale Return
                         </Badge>
                       )}
+                      {b.isEdited && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setHistoryBill(b);
+                          }}
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200 cursor-pointer"
+                          title={`Edited ${b.editCount || 1} time(s). Click to view Version History.`}
+                        >
+                          EDITED v{(b.editCount || 1) + 1}
+                        </button>
+                      )}
                     </div>
                     <div className="text-xs text-muted-foreground mt-0.5 flex items-center gap-2">
                       <span>{new Date(b.createdAt).toLocaleString()}</span>
@@ -952,6 +996,18 @@ function BillsPage() {
                           Awaiting Admin
                         </span>
                       )
+                    )}
+                    {!isReturnBill && !isRejected && !session?.isEmployee && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        className="h-7 w-7 text-amber-700 hover:bg-amber-100 border-amber-300"
+                        onClick={(e) => handleEditBill(b, e)}
+                        title="Edit Bill (F3)"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
                     )}
                     {!isReturnBill && !isPending && !session?.isEmployee && (
                       <Button
@@ -1122,6 +1178,20 @@ function BillsPage() {
                             Return Applied
                           </Badge>
                         )}
+                        {b.isEdited && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setHistoryBill(b);
+                            }}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200 cursor-pointer"
+                            title={`Bill edited ${b.editCount || 1} time(s). Click to view version history.`}
+                          >
+                            <History className="h-2.5 w-2.5" />
+                            EDITED v{(b.editCount || 1) + 1}
+                          </button>
+                        )}
                       </div>
                     </TableCell>
                     <TableCell>
@@ -1228,6 +1298,18 @@ function BillsPage() {
                           )
                         ) : (
                           <>
+                            {!isReturnBill && !isRejected && !session?.isEmployee && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="icon"
+                                className="h-7 w-7 text-amber-700 hover:bg-amber-100 border-amber-300"
+                                onClick={(e) => handleEditBill(b, e)}
+                                title="Edit Bill (F3)"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
                             {!isReturnBill && !session?.isEmployee && (
                               <Button
                                 type="button"
@@ -1453,6 +1535,14 @@ function BillsPage() {
       )}
 
       <DraftBillsDialog open={draftsOpen} onOpenChange={setDraftsOpen} />
+      {historyBill && (
+        <BillVersionHistoryModal
+          open={Boolean(historyBill)}
+          billId={historyBill.id}
+          billNumber={historyBill.number}
+          onClose={() => setHistoryBill(null)}
+        />
+      )}
     </div>
   );
 }
