@@ -333,6 +333,7 @@ function RevenuePage() {
   const filteredBills = useMemo(
     () =>
       bills.filter((b) => {
+        if (b.status === "deleted" || b.status === "rejected") return false;
         const t = new Date(b.createdAt).getTime();
         return t >= start.getTime() && t <= end.getTime();
       }),

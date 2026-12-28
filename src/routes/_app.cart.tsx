@@ -243,6 +243,12 @@ function CartPage() {
           void routeNavigate({ search: {}, replace: true });
           return;
         }
+        if (bill.status === "deleted") {
+          toast.error("Deleted bills cannot be edited.");
+          loadedEditIdRef.current = null;
+          void routeNavigate({ search: {}, replace: true });
+          return;
+        }
         if (bill.status === "rejected") {
           toast.error("Rejected bills cannot be edited.");
           loadedEditIdRef.current = null;

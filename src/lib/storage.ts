@@ -70,7 +70,7 @@ export type Bill = {
   advanceAmount: number;
   advancePaymentMethod?: "cash" | "online";
   paymentMethod: PaymentMethod;
-  status: "completed" | "pending" | "rejected";
+  status: "completed" | "pending" | "rejected" | "deleted";
   createdByRole?: "admin" | "employee";
   createdByName?: string;
   employeeId?: string;
@@ -328,7 +328,7 @@ type BillRow = {
   tax: number | string;
   discount?: number | string;
   total: number | string;
-  status?: "completed" | "pending" | "rejected";
+  status?: "completed" | "pending" | "rejected" | "deleted";
   created_by_role?: "admin" | "employee";
   created_by_name?: string | null;
   employee_id?: string | null;
@@ -474,7 +474,7 @@ export type BillVersion = {
 };
 
 export const billsStore = {
-  async list(status?: "all" | "completed" | "pending" | "rejected", employeeId?: string): Promise<Bill[]> {
+  async list(status?: "all" | "completed" | "pending" | "rejected" | "deleted", employeeId?: string): Promise<Bill[]> {
     const params = new URLSearchParams();
     if (status && status !== "all") params.append("status", status);
     if (employeeId) params.append("employeeId", employeeId);
@@ -529,6 +529,9 @@ export const billsStore = {
   },
   async reject(id: string): Promise<void> {
     await apiRequest(`/bills/${id}/reject`, { method: "POST", auth: true });
+  },
+  async delete(id: string): Promise<{ message: string; bill?: { id: string; number: string; status: string } }> {
+    return await apiRequest(`/bills/${id}`, { method: "DELETE", auth: true });
   },
   async updateCustomer(
     id: string,

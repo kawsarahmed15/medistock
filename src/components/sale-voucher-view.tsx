@@ -310,7 +310,8 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
     }
   };
 
-  const canEditBill = !isEmployee && !isReturn && bill.status !== "rejected";
+  const isDeleted = bill.status === "deleted";
+  const canEditBill = !isEmployee && !isReturn && bill.status !== "rejected" && !isDeleted;
 
   const handleEditBill = () => {
     if (!canEditBill) return;
@@ -985,6 +986,11 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
                   Pending
                 </span>
               )}
+              {isDeleted && (
+                <span className="bg-rose-600 text-white text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wide">
+                  Deleted (Read Only)
+                </span>
+              )}
               {bill.status === "rejected" && (
                 <span className="bg-rose-500 text-white text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wide">
                   Rejected
@@ -1066,6 +1072,20 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
         </div>
       )}
 
+      {isDeleted && (
+        <div className="bg-rose-500/10 border-b border-rose-500/30 px-4 sm:px-5 py-2 text-rose-900 dark:text-rose-200 flex items-center gap-2 text-xs shrink-0">
+          <AlertTriangle className="h-4 w-4 text-rose-600 dark:text-rose-400 shrink-0" />
+          <span>
+            <strong>Bill Deleted — Read Only:</strong>{" "}
+            <span className="text-muted-foreground">
+              {bill.lastEditedBy ? `Deleted by ${bill.lastEditedBy}` : "Deleted"}
+              {bill.lastEditedAt ? ` on ${new Date(bill.lastEditedAt).toLocaleString()}` : ""}.
+              Inventory &amp; stock value were restored, and this invoice is excluded from tax, profit, revenue, and customer balances. No edits or actions are permitted.
+            </span>
+          </span>
+        </div>
+      )}
+
       {bill.status === "rejected" && (
         <div className="bg-rose-500/10 border-b border-rose-500/30 px-4 sm:px-5 py-2 text-rose-900 dark:text-rose-200 flex items-center gap-2 text-xs shrink-0">
           <XCircle className="h-4 w-4 text-rose-600 dark:text-rose-400 shrink-0" />
@@ -1129,7 +1149,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
         <div className="flex flex-col min-w-0 sm:border-l sm:border-border sm:pl-3">
           <div className="flex items-center gap-1.5">
             <span className="text-[10px] uppercase font-semibold text-primary">Customer Details</span>
-            {!isEmployee && (
+            {!isEmployee && !isDeleted && (
               <button
                 type="button"
                 onClick={handleOpenCustomerEdit}
@@ -1433,17 +1453,19 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
               </Button>
             </>
           )}
-          {renderPrintControls()}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={handleDownload}
-            className="h-7 px-2.5 text-xs font-medium focus:ring-2 focus:ring-primary focus:ring-offset-1 focus:outline-none"
-          >
-            <Download className="h-3.5 w-3.5 mr-1 text-primary" />
-            PDF
-          </Button>
+          {!isDeleted && renderPrintControls()}
+          {!isDeleted && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleDownload}
+              className="h-7 px-2.5 text-xs font-medium focus:ring-2 focus:ring-primary focus:ring-offset-1 focus:outline-none"
+            >
+              <Download className="h-3.5 w-3.5 mr-1 text-primary" />
+              PDF
+            </Button>
+          )}
           <Button
             type="button"
             size="sm"
@@ -1518,16 +1540,18 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
               </Button>
             </>
           )}
-          {renderPrintControls()}
-          <Button
-            type="button"
-            size="sm"
-            onClick={handleDownload}
-            className="h-7 px-2.5 text-xs font-medium focus:ring-2 focus:ring-primary focus:ring-offset-1 focus:outline-none"
-          >
-            <Download className="h-3.5 w-3.5 mr-1" />
-            Download PDF
-          </Button>
+          {!isDeleted && renderPrintControls()}
+          {!isDeleted && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleDownload}
+              className="h-7 px-2.5 text-xs font-medium focus:ring-2 focus:ring-primary focus:ring-offset-1 focus:outline-none"
+            >
+              <Download className="h-3.5 w-3.5 mr-1" />
+              Download PDF
+            </Button>
+          )}
           <button
             ref={closeBtnRef}
             type="button"

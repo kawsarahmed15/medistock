@@ -62,6 +62,8 @@ router.get("/", async (req, res, next) => {
       query += ` AND (b.status = 'completed' OR b.status IS NULL)`;
     } else if (statusParam === "rejected") {
       query += ` AND b.status = 'rejected'`;
+    } else if (statusParam === "deleted") {
+      query += ` AND b.status = 'deleted'`;
     }
 
     query += ` ORDER BY b.created_at DESC LIMIT 500`;
@@ -347,7 +349,7 @@ async function attachReturnsToBills(connOrPool, userId, bills) {
   const [returnBills] = await connOrPool.query(
     `SELECT id, number, customer_notes, subtotal, tax, discount, total, created_at
      FROM bills
-     WHERE user_id = ? AND number LIKE 'SR-%' AND (status IS NULL OR status != 'rejected')`,
+     WHERE user_id = ? AND number LIKE 'SR-%' AND (status IS NULL OR status NOT IN ('rejected', 'deleted'))`,
     [userId]
   );
 
@@ -917,7 +919,7 @@ router.post("/", async (req, res, next) => {
           const [origRows] = await conn.query(
             `SELECT id, number, subtotal, tax, discount, total
              FROM bills
-             WHERE user_id = ? AND id = ? AND number NOT LIKE 'SR-%' AND (status IS NULL OR status != 'rejected')
+             WHERE user_id = ? AND id = ? AND number NOT LIKE 'SR-%' AND (status IS NULL OR status NOT IN ('rejected', 'deleted'))
              LIMIT 1 FOR UPDATE`,
             [req.auth.userId, String(body.originalBillId).trim()]
           );
@@ -929,7 +931,7 @@ router.post("/", async (req, res, next) => {
             const [origRows] = await conn.query(
               `SELECT id, number, subtotal, tax, discount, total
                FROM bills
-               WHERE user_id = ? AND number = ? AND (status IS NULL OR status != 'rejected')
+               WHERE user_id = ? AND number = ? AND (status IS NULL OR status NOT IN ('rejected', 'deleted'))
                LIMIT 1 FOR UPDATE`,
               [req.auth.userId, invMatch[1].toUpperCase()]
             );
@@ -946,7 +948,7 @@ router.post("/", async (req, res, next) => {
           const [prevReturnRows] = await conn.query(
             `SELECT id, number, customer_notes, subtotal, tax, discount, total
              FROM bills
-             WHERE user_id = ? AND number LIKE 'SR-%' AND (status IS NULL OR status != 'rejected')`,
+             WHERE user_id = ? AND number LIKE 'SR-%' AND (status IS NULL OR status NOT IN ('rejected', 'deleted'))`,
             [req.auth.userId]
           );
           const matchingPrevReturns = prevReturnRows.filter((rb) => {
@@ -1428,6 +1430,9 @@ router.put("/:id", requireAdminOnly, async (req, res, next) => {
       if (String(existingBill.number || "").startsWith("SR-")) {
         throw buildApiError(400, "Sale Return vouchers cannot be edited.");
       }
+      if (existingBill.status === "deleted") {
+        throw buildApiError(400, "Deleted bills cannot be edited.");
+      }
       if (existingBill.status === "rejected") {
         throw buildApiError(400, "Rejected bills cannot be edited.");
       }
@@ -1443,7 +1448,7 @@ router.put("/:id", requireAdminOnly, async (req, res, next) => {
       const [linkedReturns] = await conn.query(
         `SELECT id, number, customer_notes
          FROM bills
-         WHERE user_id = ? AND number LIKE 'SR-%' AND (status IS NULL OR status != 'rejected')`,
+         WHERE user_id = ? AND number LIKE 'SR-%' AND (status IS NULL OR status NOT IN ('rejected', 'deleted'))`,
         [req.auth.userId]
       );
       const matchingReturns = linkedReturns.filter((rb) => {
@@ -1867,6 +1872,17 @@ router.put("/:id", requireAdminOnly, async (req, res, next) => {
 
 router.patch("/:id/customer", async (req, res, next) => {
   try {
+    const [existingRows] = await pool.query(
+      `SELECT id, status FROM bills WHERE user_id = ? AND id = ? LIMIT 1`,
+      [req.auth.userId, req.params.id]
+    );
+    if (!existingRows[0]) {
+      throw buildApiError(404, "Bill not found");
+    }
+    if (existingRows[0].status === "deleted") {
+      throw buildApiError(400, "Deleted bills cannot be modified.");
+    }
+
     const { customerName, customerPhone, customerAddress, customerDrugLicNo, customerGstin, customerNotes } = req.body || {};
     await pool.query(
       `UPDATE bills 
@@ -1884,6 +1900,106 @@ router.patch("/:id/customer", async (req, res, next) => {
       ]
     );
     res.json({ success: true });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.delete("/:id", async (req, res, next) => {
+  try {
+    const billId = req.params.id;
+    const actorName = req.auth.employeeName || req.auth.name || (req.auth.isEmployee ? "Staff" : "Admin");
+
+    await withTransaction(async (conn) => {
+      let query = `SELECT id, number, status, employee_id, created_by_name, cashier FROM bills WHERE id = ? AND user_id = ?`;
+      const params = [billId, req.auth.userId];
+      if (req.auth.isEmployee) {
+        const empName = req.auth.employeeName || req.auth.name;
+        if (req.auth.employeeId) {
+          query += ` AND (employee_id = ? OR created_by_name = ? OR cashier = ?)`;
+          params.push(req.auth.employeeId, empName, empName);
+        } else {
+          query += ` AND (created_by_name = ? OR cashier = ?)`;
+          params.push(empName, empName);
+        }
+      }
+      query += ` LIMIT 1 FOR UPDATE`;
+
+      const [rows] = await conn.query(query, params);
+      const bill = rows[0];
+      if (!bill) {
+        throw buildApiError(404, "Bill not found");
+      }
+      if (bill.status === "deleted") {
+        throw buildApiError(400, "Bill is already deleted.");
+      }
+      if (String(bill.number || "").startsWith("SR-")) {
+        throw buildApiError(400, "Sale Return vouchers cannot be deleted.");
+      }
+
+      // Block deleting an invoice that already has active linked Sale Return voucher(s)
+      const [returnRows] = await conn.query(
+        `SELECT number, customer_notes
+         FROM bills
+         WHERE user_id = ? AND number LIKE 'SR-%' AND (status IS NULL OR status NOT IN ('rejected', 'deleted'))`,
+        [req.auth.userId]
+      );
+      const linkedReturns = returnRows.filter((rb) => {
+        const notes = String(rb.customer_notes || "").trim();
+        return notes.includes(String(bill.number).trim()) || notes.includes(String(bill.id).trim());
+      });
+      if (linkedReturns.length > 0) {
+        const nums = linkedReturns.map((r) => r.number).join(", ");
+        throw buildApiError(
+          400,
+          `Cannot delete bill ${bill.number}: linked Sale Return voucher(s) (${nums}) exist.`
+        );
+      }
+
+      // Restore deducted stock back to exact batches (ONLY for completed bills where stock was deducted)
+      const shouldRestoreStock = bill.status === "completed" || bill.status == null;
+      if (shouldRestoreStock) {
+        const [items] = await conn.query(
+          `SELECT product_id, name, sku, batch, qty, free_qty, price, cost_price, expiry, mrp
+           FROM bill_items
+           WHERE user_id = ? AND bill_id = ?`,
+          [req.auth.userId, billId]
+        );
+
+        for (const item of items) {
+          const restoreQty = Math.abs(Number(item.qty || 0)) + Math.abs(Number(item.free_qty || 0));
+          if (restoreQty <= 0) continue;
+
+          const targetProductId = await resolveBillItemProductId(conn, req.auth.userId, item);
+          if (!targetProductId) continue;
+
+          await applyEditStockReturn(
+            conn,
+            req.auth.userId,
+            targetProductId,
+            item,
+            restoreQty,
+            bill.number,
+            `Stock restored (bill ${bill.number} deleted by ${actorName})`
+          );
+        }
+      }
+
+      // Soft-delete: keep bill & bill_items rows intact so the Bill Book displays the deleted invoice
+      // as a locked audit record, while all tax/profit/revenue/customer calculations exclude it.
+      await conn.query(
+        `UPDATE bills
+         SET status = 'deleted', last_edited_at = NOW(), last_edited_by = ?
+         WHERE user_id = ? AND id = ?`,
+        [actorName, req.auth.userId, billId]
+      );
+    });
+
+    const [updated] = await pool.query(
+      `SELECT id, number, status, last_edited_at, last_edited_by FROM bills WHERE user_id = ? AND id = ? LIMIT 1`,
+      [req.auth.userId, billId]
+    );
+    res.json({ message: "Bill deleted and inventory restored", bill: updated[0] });
   } catch (error) {
     next(error);
   }

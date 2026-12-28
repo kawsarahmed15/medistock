@@ -137,6 +137,7 @@ function LedgerPage() {
     const list: LedgerEntry[] = [];
 
     bills.forEach((b) => {
+      if (b.status === "deleted" || b.status === "rejected") return;
       list.push({
         id: b.id,
         date: b.createdAt,

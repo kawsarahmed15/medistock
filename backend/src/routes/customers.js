@@ -10,7 +10,7 @@ router.get("/", async (req, res, next) => {
   try {
     let billsQuery = `SELECT customer_name, customer_phone, customer_address, customer_drug_lic_no, customer_gstin, customer_notes, payment_method, advance_amount, total, created_at
        FROM bills
-       WHERE user_id = ? AND (status IS NULL OR status != 'rejected')`;
+       WHERE user_id = ? AND (status IS NULL OR status NOT IN ('rejected', 'deleted'))`;
     let paymentsQuery = `SELECT customer_phone, customer_name, amount, created_at 
        FROM customer_payments 
        WHERE user_id = ?`;
@@ -277,7 +277,7 @@ router.get("/:phone/credit-history", async (req, res, next) => {
     const hasName = Boolean(customerName);
 
     // Get credit bills (show full total)
-    let whereBill = "user_id = ? AND payment_method = 'credit' AND (status IS NULL OR status != 'rejected')";
+    let whereBill = "user_id = ? AND payment_method = 'credit' AND (status IS NULL OR status NOT IN ('rejected', 'deleted'))";
     let paramsBill = [req.auth.userId];
 
     if (hasPhone && phoneDigits.length === 10) {
@@ -316,7 +316,7 @@ router.get("/:phone/credit-history", async (req, res, next) => {
       paramsPay.push(customerName);
     }
 
-    let whereAdv = "user_id = ? AND payment_method = 'credit' AND advance_amount > 0 AND (status IS NULL OR status != 'rejected')";
+    let whereAdv = "user_id = ? AND payment_method = 'credit' AND advance_amount > 0 AND (status IS NULL OR status NOT IN ('rejected', 'deleted'))";
     let paramsAdv = [req.auth.userId];
 
     if (hasPhone && phoneDigits.length === 10) {

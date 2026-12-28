@@ -8,7 +8,6 @@ import {
   Search,
   Smartphone,
   CreditCard,
-  RotateCcw,
   Plus,
   CheckCircle2,
   XCircle,
@@ -58,7 +57,7 @@ import { cn } from "@/lib/utils";
 
 type FilterRange = "all" | "day" | "month" | "year" | "custom";
 type PayFilter = "all" | "cash" | "online" | "credit";
-type StatusTab = "all" | "pending" | "completed" | "drafts" | "returns";
+type StatusTab = "all" | "pending" | "completed" | "drafts" | "returns" | "deleted";
 type BillsSearch = { range?: FilterRange; from?: string; to?: string; pay?: PayFilter; status?: StatusTab; q?: string };
 
 export const Route = createFileRoute("/_app/bills/")({
@@ -68,7 +67,7 @@ export const Route = createFileRoute("/_app/bills/")({
     const p = search.pay as string | undefined;
     const validPay: PayFilter[] = ["all", "cash", "online", "credit"];
     const s = search.status as string | undefined;
-    const validStatus: StatusTab[] = ["all", "pending", "completed", "drafts", "returns"];
+    const validStatus: StatusTab[] = ["all", "pending", "completed", "drafts", "returns", "deleted"];
     return {
       range: valid.includes(r as FilterRange) ? (r as FilterRange) : undefined,
       from: typeof search.from === "string" ? search.from : undefined,
@@ -119,6 +118,10 @@ function BillsPage() {
       toast.error("Sale Return vouchers cannot be edited.");
       return;
     }
+    if (b.status === "deleted") {
+      toast.error("Deleted bills are locked and cannot be edited.");
+      return;
+    }
     if (b.status === "rejected") {
       toast.error("Rejected bills cannot be edited.");
       return;
@@ -158,12 +161,49 @@ function BillsPage() {
     });
   };
 
-  // Sale Return Dialog State
-  const [isReturnDialogOpen, setIsReturnDialogOpen] = useState(false);
-  const [selectedBillForReturn, setSelectedBillForReturn] = useState<Bill | null>(null);
-  const [returnQuantities, setReturnQuantities] = useState<Record<string, number>>({});
-  const [returnNotes, setReturnNotes] = useState("");
-  const [submittingReturn, setSubmittingReturn] = useState(false);
+  // Delete Bill Dialog State (Soft-delete + restore inventory & stock value)
+  const [deleteTargetBill, setDeleteTargetBill] = useState<Bill | null>(null);
+  const [deletingBill, setDeletingBill] = useState(false);
+
+  const handleRequestDeleteBill = (b: Bill, e?: React.MouseEvent) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    if (b.status === "deleted") {
+      toast.error("This bill is already deleted.");
+      return;
+    }
+    if (b.number.startsWith("SR-")) {
+      toast.error("Sale Return vouchers cannot be deleted.");
+      return;
+    }
+    if (b.hasReturns) {
+      toast.error("Cannot delete a bill that has linked Sale Return voucher(s).");
+      return;
+    }
+    setDeleteTargetBill(b);
+  };
+
+  const handleConfirmDeleteBill = async () => {
+    if (!deleteTargetBill) return;
+    setDeletingBill(true);
+    try {
+      await billsStore.delete(deleteTargetBill.id);
+      toast.success(`Bill ${deleteTargetBill.number} deleted`, {
+        description:
+          deleteTargetBill.status === "pending" || deleteTargetBill.status === "rejected"
+            ? "Bill locked as deleted in Bill Book."
+            : "Inventory quantities & stock value restored; tax & profit updated.",
+      });
+      setDeleteTargetBill(null);
+      loadBills();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to delete bill");
+    } finally {
+      setDeletingBill(false);
+    }
+  };
 
   const handleProcessDraft = (d: DraftBill, e?: React.MouseEvent) => {
     if (e) {
@@ -246,245 +286,6 @@ function BillsPage() {
     }
   };
 
-  const getItemKey = (it: { productId?: string; name: string }, idx: number) => {
-    const pId = (it.productId || "").trim();
-    return pId ? `${pId}_${idx}` : `${it.name.trim()}_${idx}`;
-  };
-
-  const getAlreadyReturnedQtyForBillItem = (bill: Bill, item: Bill["items"][number]) => {
-    if (!bill || !item) return 0;
-    const billNum = bill.number;
-    const billId = bill.id;
-    const returnBills = bills.filter(
-      (b) => b.number.startsWith("SR-") && (
-        (b.customerNotes || "").includes(billNum) ||
-        (b.customerNotes || "").includes(billId)
-      )
-    );
-
-    let returned = 0;
-    for (const rb of returnBills) {
-      for (const rItem of rb.items) {
-        const p1 = (item.productId || "").trim();
-        const p2 = (rItem.productId || "").trim();
-        const matchProduct = (p1 && p2)
-          ? p1 === p2
-          : item.name.trim().toLowerCase() === rItem.name.trim().toLowerCase();
-
-        const itemBatch = String(item.batch || "").trim().toUpperCase();
-        const rItemBatch = String(rItem.batch || "").trim().toUpperCase();
-        const matchBatch = !itemBatch || !rItemBatch || itemBatch === rItemBatch;
-
-        if (matchProduct && matchBatch) {
-          returned += Math.abs(rItem.qty || 0);
-        }
-      }
-    }
-    return returned;
-  };
-
-  const handleOpenReturnDialog = (billToReturn?: Bill) => {
-    if (billToReturn) {
-      setSelectedBillForReturn(billToReturn);
-      const qtys: Record<string, number> = {};
-      billToReturn.items.forEach((it, idx) => {
-        if (it.qty <= 0) return;
-        const itemKey = getItemKey(it, idx);
-        qtys[itemKey] = 0;
-      });
-      setReturnQuantities(qtys);
-    } else {
-      setSelectedBillForReturn(null);
-      setReturnQuantities({});
-    }
-    setReturnNotes("");
-    setIsReturnDialogOpen(true);
-  };
-
-  const handleConfirmReturn = async () => {
-    if (!selectedBillForReturn) return;
-
-    const returnedItems: Array<any> = [];
-    selectedBillForReturn.items.forEach((it, idx) => {
-      if (it.qty <= 0) return;
-      const itemKey = getItemKey(it, idx);
-      const userQty = returnQuantities[itemKey] || 0;
-      const alreadyReturned = getAlreadyReturnedQtyForBillItem(selectedBillForReturn, it);
-      const maxReturnable = Math.max(0, it.qty - alreadyReturned);
-      const qtyToReturn = Math.min(maxReturnable, Math.max(0, userQty));
-
-      if (qtyToReturn > 0) {
-        returnedItems.push({
-          productId: (it.productId || "").trim(),
-          name: it.name,
-          sku: it.sku,
-          price: it.price,
-          costPrice: it.costPrice,
-          qty: -qtyToReturn, // Negative quantity for sale return
-          freeQty: 0,
-          taxPercent: it.taxPercent,
-          mrp: it.mrp,
-          batch: it.batch,
-          pack: it.pack,
-          expiry: it.expiry,
-        });
-      }
-    });
-
-    if (returnedItems.length === 0) {
-      toast.error("Please select at least one item to return with quantity greater than 0");
-      return;
-    }
-
-    setSubmittingReturn(true);
-    try {
-      let subtotal = 0;
-      let tax = 0;
-      returnedItems.forEach((it) => {
-        const lineCost = Number((it.price * it.qty).toFixed(2)); // negative
-        const lineTax = Number((lineCost * (it.taxPercent / 100)).toFixed(2));
-        subtotal += lineCost;
-        tax += lineTax;
-      });
-      subtotal = Number(subtotal.toFixed(2));
-      tax = Number(tax.toFixed(2));
-
-      const origSubtotal = selectedBillForReturn.originalSubtotal ?? selectedBillForReturn.subtotal ?? 0;
-      const origTax = selectedBillForReturn.originalTax ?? selectedBillForReturn.tax ?? 0;
-      const origDiscount = selectedBillForReturn.originalDiscount ?? selectedBillForReturn.discount ?? 0;
-      const origTotal = selectedBillForReturn.originalTotal ?? selectedBillForReturn.total ?? 0;
-      const alreadyReturnedDiscount = selectedBillForReturn.returnedDiscount ?? 0;
-      const alreadyReturnedTotal = selectedBillForReturn.returnedTotal ?? 0;
-      const remainingDiscount = Math.max(0, Number((origDiscount + alreadyReturnedDiscount).toFixed(2)));
-      const remainingTotal = Math.max(0, Number((origTotal + alreadyReturnedTotal).toFixed(2)));
-
-      const allItemsFullyReturned = selectedBillForReturn.items.every((it, idx) => {
-        if (it.qty <= 0 || it.isReturnItem) return true;
-        const itemKey = getItemKey(it, idx);
-        const alreadyReturned = getAlreadyReturnedQtyForBillItem(selectedBillForReturn, it);
-        const maxReturnable = Math.max(0, it.qty - alreadyReturned);
-        const userQty = Math.min(maxReturnable, Math.max(0, returnQuantities[itemKey] || 0));
-        return alreadyReturned + userQty + 0.0001 >= it.qty;
-      });
-
-      let discount = 0;
-      let total = 0;
-      if (allItemsFullyReturned) {
-        discount = remainingDiscount > 0 ? Number((-remainingDiscount).toFixed(2)) : 0;
-        total = remainingTotal > 0 ? Number((-remainingTotal).toFixed(2)) : 0;
-      } else {
-        const origGross = origSubtotal + origTax;
-        const returnGrossAbs = Math.abs(subtotal + tax);
-        if (remainingDiscount > 0 && origGross > 0 && returnGrossAbs > 0) {
-          const ratio = Math.min(1, returnGrossAbs / origGross);
-          const discReversal = Math.min(remainingDiscount, Number((origDiscount * ratio).toFixed(2)));
-          discount = discReversal > 0 ? Number((-discReversal).toFixed(2)) : 0;
-        }
-        const computedTotal = Number((subtotal + tax - discount).toFixed(2));
-        total = Math.abs(computedTotal) > remainingTotal
-          ? (remainingTotal > 0 ? Number((-remainingTotal).toFixed(2)) : 0)
-          : computedTotal;
-      }
-
-      const returnBill = await billsStore.add({
-        customerName: selectedBillForReturn.customerName,
-        customerPhone: selectedBillForReturn.customerPhone,
-        customerAddress: selectedBillForReturn.customerAddress,
-        customerDrugLicNo: selectedBillForReturn.customerDrugLicNo,
-        customerGstin: selectedBillForReturn.customerGstin,
-        customerNotes: `Return for invoice ${selectedBillForReturn.number}.${returnNotes ? " Reason: " + returnNotes : ""}`,
-        cashier: session?.name,
-        paymentMethod: selectedBillForReturn.paymentMethod as any,
-        subtotal: subtotal,
-        tax: tax,
-        discount: discount,
-        total: total,
-        isReturn: true, // triggers backend logic for SR- prefix & inventory stock restoration
-        originalBillId: selectedBillForReturn.id,
-        items: returnedItems as any,
-      } as any);
-
-      toast.success(`Sale return ${returnBill.number} successfully registered`);
-      setIsReturnDialogOpen(false);
-      setSelectedBillForReturn(null);
-      setReturnNotes("");
-      loadBills();
-    } catch (err: any) {
-      toast.error(err.message || "Failed to process sale return");
-    } finally {
-      setSubmittingReturn(false);
-    }
-  };
-
-  const returnSummary = useMemo(() => {
-    if (!selectedBillForReturn) {
-      return { totalQty: 0, subtotal: 0, tax: 0, discountReversal: 0, isFullReturn: false, total: 0 };
-    }
-    let subtotal = 0;
-    let tax = 0;
-    let totalQty = 0;
-    let allItemsFullyReturned = true;
-    let hasPositiveItem = false;
-
-    selectedBillForReturn.items.forEach((it, idx) => {
-      if (it.qty <= 0 || it.isReturnItem) return;
-      hasPositiveItem = true;
-      const itemKey = getItemKey(it, idx);
-      const alreadyReturned = getAlreadyReturnedQtyForBillItem(selectedBillForReturn, it);
-      const maxReturnable = Math.max(0, it.qty - alreadyReturned);
-      const qty = Math.min(maxReturnable, Math.max(0, returnQuantities[itemKey] || 0));
-      if (alreadyReturned + qty + 0.0001 < it.qty) {
-        allItemsFullyReturned = false;
-      }
-      if (qty > 0) {
-        totalQty += qty;
-        const lineCost = Number((it.price * qty).toFixed(2));
-        const lineTax = Number((lineCost * ((it.taxPercent || 0) / 100)).toFixed(2));
-        subtotal += lineCost;
-        tax += lineTax;
-      }
-    });
-
-    subtotal = Number(subtotal.toFixed(2));
-    tax = Number(tax.toFixed(2));
-
-    const isFullReturn = hasPositiveItem && allItemsFullyReturned && totalQty > 0;
-    const origSubtotal = selectedBillForReturn.originalSubtotal ?? selectedBillForReturn.subtotal ?? 0;
-    const origTax = selectedBillForReturn.originalTax ?? selectedBillForReturn.tax ?? 0;
-    const origDiscount = selectedBillForReturn.originalDiscount ?? selectedBillForReturn.discount ?? 0;
-    const origTotal = selectedBillForReturn.originalTotal ?? selectedBillForReturn.total ?? 0;
-    const alreadyReturnedDiscount = selectedBillForReturn.returnedDiscount ?? 0;
-    const alreadyReturnedTotal = selectedBillForReturn.returnedTotal ?? 0;
-    const remainingDiscount = Math.max(0, Number((origDiscount + alreadyReturnedDiscount).toFixed(2)));
-    const remainingTotal = Math.max(0, Number((origTotal + alreadyReturnedTotal).toFixed(2)));
-
-    let discountReversal = 0;
-    let total = Number((subtotal + tax).toFixed(2));
-    if (totalQty > 0) {
-      if (isFullReturn) {
-        discountReversal = remainingDiscount;
-        total = remainingTotal;
-      } else {
-        const origGross = origSubtotal + origTax;
-        const returnGross = subtotal + tax;
-        if (remainingDiscount > 0 && origGross > 0 && returnGross > 0) {
-          const ratio = Math.min(1, returnGross / origGross);
-          discountReversal = Math.min(remainingDiscount, Number((origDiscount * ratio).toFixed(2)));
-        }
-        const computedTotal = Number((returnGross - discountReversal).toFixed(2));
-        total = Math.min(remainingTotal, computedTotal);
-      }
-    }
-
-    return {
-      totalQty,
-      subtotal,
-      tax,
-      discountReversal: Number(discountReversal.toFixed(2)),
-      isFullReturn,
-      total: Number(total.toFixed(2)),
-    };
-  }, [selectedBillForReturn, returnQuantities, bills]);
 
   const setRange = (r: FilterRange) => {
     navigate({
@@ -512,6 +313,7 @@ function BillsPage() {
   };
 
   const pendingCount = useMemo(() => bills.filter((b) => b.status === "pending").length, [bills]);
+  const deletedCount = useMemo(() => bills.filter((b) => b.status === "deleted").length, [bills]);
 
   const filtered = useMemo(() => {
     const now = new Date();
@@ -535,8 +337,9 @@ function BillsPage() {
     return bills.filter((b) => {
       // Status tab filter
       if (statusTab === "pending" && b.status !== "pending") return false;
-      if (statusTab === "completed" && (b.status === "pending" || b.status === "rejected" || b.number.startsWith("SR-"))) return false;
-      if (statusTab === "returns" && !b.number.startsWith("SR-")) return false;
+      if (statusTab === "completed" && (b.status === "pending" || b.status === "rejected" || b.status === "deleted" || b.number.startsWith("SR-"))) return false;
+      if (statusTab === "returns" && (!b.number.startsWith("SR-") || b.status === "deleted")) return false;
+      if (statusTab === "deleted" && b.status !== "deleted") return false;
 
       const t = new Date(b.createdAt).getTime();
       if (from && t < from.getTime()) return false;
@@ -571,10 +374,10 @@ function BillsPage() {
 
   const includedForTotals = useMemo(() => {
     const invBills = filtered.filter(
-      (b) => !b.number.startsWith("SR-") && b.status !== "rejected",
+      (b) => !b.number.startsWith("SR-") && b.status !== "rejected" && b.status !== "deleted",
     );
     return filtered.filter((b) => {
-      if (b.status === "rejected") return false;
+      if (b.status === "rejected" || b.status === "deleted") return false;
       if (statusTab !== "returns" && b.number.startsWith("SR-")) {
         const notes = b.customerNotes || "";
         const parentInFiltered = invBills.some(
@@ -666,7 +469,7 @@ function BillsPage() {
         (tgt.tagName === "INPUT" || tgt.tagName === "TEXTAREA" || tgt.isContentEditable) &&
         !isSearchBox;
 
-      if (isOtherField || isReturnDialogOpen || Boolean(selectedVoucherBill) || Boolean(historyBill)) {
+      if (isOtherField || Boolean(deleteTargetBill) || Boolean(selectedVoucherBill) || Boolean(historyBill)) {
         return;
       }
       if (filtered.length === 0) return;
@@ -695,13 +498,13 @@ function BillsPage() {
         }
       } else if (!isSearchBox && (e.key === "d" || e.key === "D")) {
         const b = filtered[focusedIdx];
-        if (b) {
+        if (b && b.status !== "deleted") {
           e.preventDefault();
           void handleDownload(b, { preventDefault() {}, stopPropagation() {} } as React.MouseEvent);
         }
       } else if (!isSearchBox && e.key === "F3" && !session?.isEmployee) {
         const b = filtered[focusedIdx];
-        if (b && !b.number.startsWith("SR-") && b.status !== "rejected") {
+        if (b && !b.number.startsWith("SR-") && b.status !== "rejected" && b.status !== "deleted") {
           e.preventDefault();
           handleEditBill(b);
         }
@@ -709,7 +512,7 @@ function BillsPage() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [filtered, focusedIdx, routerNavigate, isReturnDialogOpen, selectedVoucherBill, historyBill, session?.isEmployee]);
+  }, [filtered, focusedIdx, routerNavigate, deleteTargetBill, selectedVoucherBill, historyBill, session?.isEmployee]);
 
   if (loading && bills.length === 0) return <TableSkeleton cols={7} />;
 
@@ -738,16 +541,6 @@ function BillsPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
-          {!session?.isEmployee && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => handleOpenReturnDialog()}
-              className="border-amber-200 bg-amber-50/50 text-amber-700 hover:bg-amber-100 hover:text-amber-800 shadow-soft"
-            >
-              <RotateCcw className="h-4 w-4 mr-1.5" /> Process Sale Return
-            </Button>
-          )}
           <div className="relative w-full md:w-72">
             <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -802,6 +595,15 @@ function BillsPage() {
               )}
             </TabsTrigger>
             {!session?.isEmployee && <TabsTrigger value="returns">Sale Returns</TabsTrigger>}
+            <TabsTrigger value="deleted" className="relative flex items-center gap-1.5">
+              <Trash2 className="h-3.5 w-3.5 text-rose-500" />
+              <span>Deleted</span>
+              {deletedCount > 0 && (
+                <span className="ml-1 px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-bold">
+                  {deletedCount}
+                </span>
+              )}
+            </TabsTrigger>
           </TabsList>
         </Tabs>
       </Card>
@@ -958,6 +760,7 @@ function BillsPage() {
             const isReturnBill = b.number.startsWith("SR-");
             const isPending = b.status === "pending";
             const isRejected = b.status === "rejected";
+            const isDeleted = b.status === "deleted";
             return (
               <Card
                 key={b.id}
@@ -968,20 +771,27 @@ function BillsPage() {
                   "shadow-soft p-4 active:scale-[0.99] transition-smooth cursor-pointer border-l-4",
                   idx === focusedIdx
                     ? "bg-primary/15 dark:bg-primary/25 border-l-primary ring-2 ring-primary/40 shadow-md font-medium"
-                    : isPending
-                      ? "bg-amber-500/10 border-amber-500/40 border-l-amber-500 hover:border-amber-500"
-                      : isRejected
-                        ? "bg-rose-500/10 border-rose-300 border-l-rose-500 opacity-75"
-                        : isReturnBill
-                          ? "bg-amber-50/40 border-amber-200 border-l-amber-500 hover:border-primary/30"
-                          : "hover:border-primary/30 border-l-transparent"
+                    : isDeleted
+                      ? "bg-rose-500/5 border-rose-300 border-l-rose-600 opacity-75"
+                      : isPending
+                        ? "bg-amber-500/10 border-amber-500/40 border-l-amber-500 hover:border-amber-500"
+                        : isRejected
+                          ? "bg-rose-500/10 border-rose-300 border-l-rose-500 opacity-75"
+                          : isReturnBill
+                            ? "bg-amber-50/40 border-amber-200 border-l-amber-500 hover:border-primary/30"
+                            : "hover:border-primary/30 border-l-transparent"
                 )}
                 onClick={() => openBillDetails(b, idx)}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-extrabold text-base text-primary font-mono tracking-wide">{b.number}</span>
+                      <span className={cn("font-extrabold text-base text-primary font-mono tracking-wide", isDeleted && "line-through text-rose-600 dark:text-rose-400")}>{b.number}</span>
+                      {isDeleted && (
+                        <Badge variant="destructive" className="text-[10px] px-1.5 py-0">
+                          Deleted
+                        </Badge>
+                      )}
                       {isPending && (
                         <Badge className="bg-amber-500 hover:bg-amber-600 text-white text-[10px] gap-1 px-1.5 py-0">
                           <Clock className="h-3 w-3" /> Pending
@@ -1065,69 +875,84 @@ function BillsPage() {
                     <span />
                   )}
                   <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                    {isPending && (
-                      !session?.isEmployee ? (
-                        <>
+                    {isDeleted ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs px-2 text-muted-foreground"
+                        onClick={() => openBillDetails(b, idx)}
+                        title="View deleted bill (read-only)"
+                      >
+                        <Eye className="h-3.5 w-3.5 mr-1" /> View
+                      </Button>
+                    ) : (
+                      <>
+                        {isPending && (
+                          !session?.isEmployee ? (
+                            <>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-7 text-xs px-2 text-rose-600 hover:bg-rose-50 border-rose-200"
+                                onClick={(e) => handleRejectBill(b, e)}
+                                disabled={actionLoading === b.id}
+                              >
+                                <XCircle className="h-3.5 w-3.5 mr-1" /> Reject
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                className="h-7 text-xs px-2 bg-emerald-600 hover:bg-emerald-700 text-white"
+                                onClick={(e) => handleApproveBill(b, e)}
+                                disabled={actionLoading === b.id}
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Approve
+                              </Button>
+                            </>
+                          ) : (
+                            <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/20">
+                              Awaiting Admin
+                            </span>
+                          )
+                        )}
+                        {!isReturnBill && !isRejected && !session?.isEmployee && (
                           <Button
                             type="button"
-                            size="sm"
                             variant="outline"
-                            className="h-7 text-xs px-2 text-rose-600 hover:bg-rose-50 border-rose-200"
-                            onClick={(e) => handleRejectBill(b, e)}
-                            disabled={actionLoading === b.id}
+                            size="icon"
+                            className="h-7 w-7 text-amber-700 hover:bg-amber-100 border-amber-300"
+                            onClick={(e) => handleEditBill(b, e)}
+                            title="Edit Bill (F3)"
                           >
-                            <XCircle className="h-3.5 w-3.5 mr-1" /> Reject
+                            <Pencil className="h-3.5 w-3.5" />
                           </Button>
+                        )}
+                        {!isReturnBill && !b.hasReturns && (
                           <Button
                             type="button"
-                            size="sm"
-                            className="h-7 text-xs px-2 bg-emerald-600 hover:bg-emerald-700 text-white"
-                            onClick={(e) => handleApproveBill(b, e)}
-                            disabled={actionLoading === b.id}
+                            variant="outline"
+                            size="icon"
+                            className="h-7 w-7 text-rose-600 hover:bg-rose-50 border-rose-200"
+                            onClick={(e) => handleRequestDeleteBill(b, e)}
+                            title="Delete Bill & Restore Stock"
                           >
-                            <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Approve
+                            <Trash2 className="h-3.5 w-3.5" />
                           </Button>
-                        </>
-                      ) : (
-                        <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/20">
-                          Awaiting Admin
-                        </span>
-                      )
+                        )}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon"
+                          className="h-7 w-7"
+                          onClick={(e) => void handleDownload(b, e)}
+                          title="Download PDF"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </Button>
+                      </>
                     )}
-                    {!isReturnBill && !isRejected && !session?.isEmployee && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="icon"
-                        className="h-7 w-7 text-amber-700 hover:bg-amber-100 border-amber-300"
-                        onClick={(e) => handleEditBill(b, e)}
-                        title="Edit Bill (F3)"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </Button>
-                    )}
-                    {!isReturnBill && !isPending && !session?.isEmployee && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="icon"
-                        className="h-7 w-7 text-amber-700 hover:bg-amber-50 border-amber-200"
-                        onClick={() => handleOpenReturnDialog(b)}
-                        title="Process Return"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                      </Button>
-                    )}
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      className="h-7 w-7"
-                      onClick={(e) => void handleDownload(b, e)}
-                      title="Download PDF"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                    </Button>
                   </div>
                 </div>
               </Card>
@@ -1239,6 +1064,7 @@ function BillsPage() {
                 const isReturnBill = b.number.startsWith("SR-");
                 const isPending = b.status === "pending";
                 const isRejected = b.status === "rejected";
+                const isDeleted = b.status === "deleted";
                 return (
                   <TableRow
                     key={b.id}
@@ -1252,19 +1078,26 @@ function BillsPage() {
                       "animate-fade-in cursor-pointer transition-colors border-l-4 focus:outline-none",
                       idx === focusedIdx
                         ? "bg-primary/15 dark:bg-primary/25 border-l-primary shadow-sm ring-1 ring-primary/30 font-medium"
-                        : isPending
-                          ? "bg-amber-500/5 hover:bg-amber-500/10 border-l-amber-500"
-                          : isRejected
-                            ? "bg-rose-500/5 opacity-75 border-l-rose-500"
-                            : isReturnBill
-                              ? "bg-amber-50/40 hover:bg-amber-100/50 border-l-amber-500"
-                              : "hover:bg-muted/40 border-l-transparent"
+                        : isDeleted
+                          ? "bg-rose-500/5 opacity-70 border-l-rose-600"
+                          : isPending
+                            ? "bg-amber-500/5 hover:bg-amber-500/10 border-l-amber-500"
+                            : isRejected
+                              ? "bg-rose-500/5 opacity-75 border-l-rose-500"
+                              : isReturnBill
+                                ? "bg-amber-50/40 hover:bg-amber-100/50 border-l-amber-500"
+                                : "hover:bg-muted/40 border-l-transparent"
                     )}
                     onClick={() => openBillDetails(b, idx)}
                   >
                     <TableCell className="font-extrabold text-base text-primary font-mono tracking-wide">
                       <div className="flex items-center gap-2">
-                        <span>{b.number}</span>
+                        <span className={cn(isDeleted && "line-through text-rose-600 dark:text-rose-400")}>{b.number}</span>
+                        {isDeleted && (
+                          <Badge variant="destructive" className="text-[10px]">
+                            Deleted
+                          </Badge>
+                        )}
                         {isReturnBill && (
                           <Badge variant="outline" className="bg-amber-100 text-amber-800 border-amber-300 text-[10px]">
                             Sale Return
@@ -1292,7 +1125,11 @@ function BillsPage() {
                       </div>
                     </TableCell>
                     <TableCell>
-                      {isPending ? (
+                      {isDeleted ? (
+                        <Badge variant="destructive" className="text-xs gap-1 font-medium">
+                          <Trash2 className="h-3 w-3" /> Deleted
+                        </Badge>
+                      ) : isPending ? (
                         <Badge className="bg-amber-500 hover:bg-amber-600 text-white text-xs gap-1 font-medium">
                           <Clock className="h-3 w-3" /> Pending
                         </Badge>
@@ -1353,7 +1190,7 @@ function BillsPage() {
                         </span>
                       )}
                     </TableCell>
-                    <TableCell className={`text-right tabular-nums font-medium ${isReturnBill ? "text-amber-700" : ""}`}>
+                    <TableCell className={cn("text-right tabular-nums font-medium", isReturnBill && "text-amber-700", isDeleted && "line-through text-muted-foreground")}>
                       <div>{formatMoney(b.total)}</div>
                       {b.hasReturns && b.returnedTotal && (
                         <span className="text-[10px] text-amber-600 dark:text-amber-400 block font-normal">
@@ -1363,74 +1200,89 @@ function BillsPage() {
                     </TableCell>
                     <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-end gap-1.5">
-                        {isPending ? (
-                          !session?.isEmployee ? (
-                            <>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                className="h-7 text-xs px-2 text-rose-600 hover:bg-rose-50 border-rose-200"
-                                onClick={(e) => handleRejectBill(b, e)}
-                                disabled={actionLoading === b.id}
-                                title="Reject Bill"
-                              >
-                                <XCircle className="h-3.5 w-3.5 mr-1" /> Reject
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                className="h-7 text-xs px-2 bg-emerald-600 hover:bg-emerald-700 text-white"
-                                onClick={(e) => handleApproveBill(b, e)}
-                                disabled={actionLoading === b.id}
-                                title="Confirm & Deduct Stock"
-                              >
-                                <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Approve
-                              </Button>
-                            </>
-                          ) : (
-                            <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-500/20">
-                              Awaiting Admin
-                            </span>
-                          )
+                        {isDeleted ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-7 text-xs px-2.5 text-muted-foreground"
+                            onClick={() => openBillDetails(b, idx)}
+                            title="View deleted bill (read-only)"
+                          >
+                            <Eye className="h-3.5 w-3.5 mr-1" /> View
+                          </Button>
                         ) : (
                           <>
-                            {!isReturnBill && !isRejected && !session?.isEmployee && (
+                            {isPending ? (
+                              !session?.isEmployee ? (
+                                <>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 text-xs px-2 text-rose-600 hover:bg-rose-50 border-rose-200"
+                                    onClick={(e) => handleRejectBill(b, e)}
+                                    disabled={actionLoading === b.id}
+                                    title="Reject Bill"
+                                  >
+                                    <XCircle className="h-3.5 w-3.5 mr-1" /> Reject
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    className="h-7 text-xs px-2 bg-emerald-600 hover:bg-emerald-700 text-white"
+                                    onClick={(e) => handleApproveBill(b, e)}
+                                    disabled={actionLoading === b.id}
+                                    title="Confirm & Deduct Stock"
+                                  >
+                                    <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Approve
+                                  </Button>
+                                </>
+                              ) : (
+                                <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-500/20">
+                                  Awaiting Admin
+                                </span>
+                              )
+                            ) : (
+                              <>
+                                {!isReturnBill && !isRejected && !session?.isEmployee && (
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="icon"
+                                    className="h-7 w-7 text-amber-700 hover:bg-amber-100 border-amber-300"
+                                    onClick={(e) => handleEditBill(b, e)}
+                                    title="Edit Bill (F3)"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </Button>
+                                )}
+                              </>
+                            )}
+                            {!isReturnBill && !b.hasReturns && (
                               <Button
                                 type="button"
                                 variant="outline"
                                 size="icon"
-                                className="h-7 w-7 text-amber-700 hover:bg-amber-100 border-amber-300"
-                                onClick={(e) => handleEditBill(b, e)}
-                                title="Edit Bill (F3)"
+                                className="h-7 w-7 text-rose-600 hover:bg-rose-50 border-rose-200"
+                                onClick={(e) => handleRequestDeleteBill(b, e)}
+                                title="Delete Bill & Restore Stock"
                               >
-                                <Pencil className="h-3.5 w-3.5" />
+                                <Trash2 className="h-3.5 w-3.5" />
                               </Button>
                             )}
-                            {!isReturnBill && !session?.isEmployee && (
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="icon"
-                                className="h-7 w-7 text-amber-700 hover:bg-amber-50 border-amber-200"
-                                onClick={() => handleOpenReturnDialog(b)}
-                                title="Process Return"
-                              >
-                                <RotateCcw className="h-3.5 w-3.5" />
-                              </Button>
-                            )}
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="icon"
+                              className="h-7 w-7"
+                              onClick={(e) => void handleDownload(b, e)}
+                              title="Download PDF"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                            </Button>
                           </>
                         )}
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="icon"
-                          className="h-7 w-7"
-                          onClick={(e) => void handleDownload(b, e)}
-                          title="Download PDF"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                        </Button>
                       </div>
                     </TableCell>
                   </TableRow>
@@ -1441,190 +1293,44 @@ function BillsPage() {
         </Table>
       </Card>
 
-      {/* Process Sale Return Dialog */}
-      <Dialog open={isReturnDialogOpen} onOpenChange={setIsReturnDialogOpen}>
-        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleConfirmReturn();
-            }}
-          >
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2">
-                <RotateCcw className="h-5 w-5 text-amber-600" /> Process Sale Return
-              </DialogTitle>
-            </DialogHeader>
-            <div className="space-y-4 py-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="bill-select">Select Original Sales Invoice</Label>
-                <select
-                  id="bill-select"
-                  className="flex h-9 w-full items-center justify-between rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                  value={selectedBillForReturn?.id || ""}
-                  onChange={(e) => {
-                    const b = bills.find((x) => x.id === e.target.value) || null;
-                    setSelectedBillForReturn(b);
-                    const qtys: Record<string, number> = {};
-                    b?.items.forEach((it, idx) => {
-                      if (it.qty <= 0 || it.isReturnItem) return;
-                      const itemKey = getItemKey(it, idx);
-                      qtys[itemKey] = 0;
-                    });
-                    setReturnQuantities(qtys);
-                  }}
-                >
-                  <option value="">-- Select Sales Invoice --</option>
-                  {bills.filter(b => !b.number.startsWith("SR-")).map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.number} - {b.customerName || "Walk-in"} ({new Date(b.createdAt).toLocaleDateString("en-IN")}) - {formatMoney(b.total)}
-                    </option>
-                  ))}
-                </select>
+      {/* Delete Bill Confirmation Dialog */}
+      <Dialog open={Boolean(deleteTargetBill)} onOpenChange={(open) => { if (!open && !deletingBill) setDeleteTargetBill(null); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-rose-600">
+              <Trash2 className="h-5 w-5" /> Delete Bill {deleteTargetBill?.number}
+            </DialogTitle>
+          </DialogHeader>
+          {deleteTargetBill && (
+            <div className="space-y-3 py-2 text-sm">
+              <div className="rounded-md border border-rose-200 bg-rose-50/70 dark:bg-rose-950/30 dark:border-rose-800 p-3 text-rose-900 dark:text-rose-200">
+                <p className="font-semibold">This action is permanent and cannot be undone.</p>
+                <ul className="list-disc pl-5 mt-1.5 space-y-1 text-xs">
+                  <li>
+                    {deleteTargetBill.status === "pending" || deleteTargetBill.status === "rejected"
+                      ? "No stock will be changed (this bill never deducted inventory)."
+                      : "All sold & free quantities will be restored to their exact inventory batches and stock value."}
+                  </li>
+                  <li>Tax, profit, revenue, and customer balances will exclude this bill.</li>
+                  <li>The invoice row remains visible in the Bill Book as <strong>Deleted (Read Only)</strong> — no edits or actions will be allowed.</li>
+                </ul>
               </div>
-
-              {selectedBillForReturn && (
-                <div className="space-y-4 mt-4">
-                  <h4 className="text-sm font-semibold text-muted-foreground">Select Items and Quantities to Return</h4>
-                  <div className="space-y-3 max-h-60 overflow-y-auto pr-1">
-                    {selectedBillForReturn.items.map((it, idx) => {
-                      if (it.qty <= 0 || it.isReturnItem) return null;
-                      const itemKey = getItemKey(it, idx);
-                      const alreadyReturned = getAlreadyReturnedQtyForBillItem(selectedBillForReturn, it);
-                      const maxReturnable = Math.max(0, it.qty - alreadyReturned);
-                      const isFullyReturned = maxReturnable === 0;
-                      const itemReturnQty = returnQuantities[itemKey] || 0;
-                      const itemLineCost = it.price * itemReturnQty;
-                      const itemLineTax = itemLineCost * ((it.taxPercent || 0) / 100);
-                      const itemLineTotal = itemLineCost + itemLineTax;
-
-                      return (
-                        <div key={itemKey} className="flex justify-between items-center gap-4 p-2.5 border rounded-md text-sm bg-slate-50/50">
-                          <div className="flex-1">
-                            <div className="font-semibold text-foreground flex items-center gap-2">
-                              <span>{it.name}</span>
-                              {isFullyReturned && (
-                                <Badge variant="outline" className="bg-amber-100 text-amber-800 border-amber-300 text-[10px]">
-                                  Fully Returned
-                                </Badge>
-                              )}
-                            </div>
-                            <div className="text-xs text-muted-foreground mt-0.5">
-                              Batch: <span className="uppercase">{String(it.batch || "—").toUpperCase()}</span> | Exp: {it.expiry || "—"}
-                            </div>
-                            <div className="text-xs text-muted-foreground mt-0.5">
-                              Price: {formatMoney(it.price)} | Sold Qty: <span className="font-medium text-foreground">{it.qty}</span>
-                              {alreadyReturned > 0 && (
-                                <span className="text-amber-700 font-medium"> | Returned: {alreadyReturned}</span>
-                              )}
-                              <span className="font-bold text-foreground"> | Available to Return: {maxReturnable}</span>
-                            </div>
-                            {itemReturnQty > 0 && (
-                              <div className="text-xs font-semibold text-amber-700 dark:text-amber-400 mt-1">
-                                <span className="inline-block bg-amber-100 dark:bg-amber-950/60 px-2 py-0.5 rounded border border-amber-300 dark:border-amber-700">
-                                  Return Amount: {itemReturnQty} × {formatMoney(it.price)} = {formatMoney(itemLineTotal)}
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                          <div className="w-28">
-                            <Label className="text-xs text-muted-foreground">Return Qty</Label>
-                            <Input
-                              type="number"
-                              min={0}
-                              max={maxReturnable}
-                              disabled={isFullyReturned}
-                              placeholder={isFullyReturned ? "0" : ""}
-                              value={returnQuantities[itemKey] || ""}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter") {
-                                  e.preventDefault();
-                                  void handleConfirmReturn();
-                                }
-                              }}
-                              onChange={(e) => {
-                                const raw = e.target.value;
-                                if (raw === "") {
-                                  setReturnQuantities((prev) => ({ ...prev, [itemKey]: 0 }));
-                                } else {
-                                  const val = Math.min(maxReturnable, Math.max(0, parseInt(raw) || 0));
-                                  setReturnQuantities((prev) => ({ ...prev, [itemKey]: val }));
-                                }
-                              }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {returnSummary.totalQty > 0 && (
-                    <div className="rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 p-3.5 flex items-center justify-between shadow-xs">
-                      <div>
-                        <div className="text-xs font-bold text-amber-900 dark:text-amber-200 uppercase tracking-wider">
-                          Total Return Sale Amount
-                        </div>
-                        <div className="text-xs text-amber-700 dark:text-amber-400 mt-0.5">
-                          {returnSummary.totalQty} item{returnSummary.totalQty === 1 ? "" : "s"} selected
-                          {returnSummary.tax > 0 && ` (Subtotal: ${formatMoney(returnSummary.subtotal)} + Tax: ${formatMoney(returnSummary.tax)})`}
-                          {returnSummary.discountReversal > 0 && (
-                            <span className="block font-medium mt-0.5">
-                              Discount Reversed: -{formatMoney(returnSummary.discountReversal)}
-                              {returnSummary.isFullReturn ? " (Full bill settled to ₹0.00)" : " (Proportional)"}
-                            </span>
-                          )}
-                          {returnSummary.discountReversal === 0 && returnSummary.isFullReturn && (
-                            <span className="block font-medium mt-0.5">
-                              Full bill return — invoice settles to ₹0.00
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="text-xl font-black text-amber-700 dark:text-amber-300 tabular-nums">
-                        {formatMoney(returnSummary.total)}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="return-notes">Reason / Notes for Return</Label>
-                    <Input
-                      id="return-notes"
-                      placeholder="e.g. Damaged medicine, customer changed mind, wrong order"
-                      value={returnNotes}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          void handleConfirmReturn();
-                        }
-                      }}
-                      onChange={(e) => setReturnNotes(e.target.value)}
-                    />
-                  </div>
-                </div>
-              )}
+              <div className="rounded-md border p-3 text-xs space-y-1 bg-muted/30">
+                <div className="flex justify-between"><span className="text-muted-foreground">Invoice:</span><span className="font-mono font-bold">{deleteTargetBill.number}</span></div>
+                <div className="flex justify-between"><span className="text-muted-foreground">Customer:</span><span className="font-medium">{deleteTargetBill.customerName || "Walk-in"}</span></div>
+                <div className="flex justify-between"><span className="text-muted-foreground">Amount:</span><span className="font-mono font-bold">{formatMoney(deleteTargetBill.total)}</span></div>
+                <div className="flex justify-between"><span className="text-muted-foreground">Items:</span><span>{deleteTargetBill.items.length} line item(s)</span></div>
+              </div>
             </div>
-            <DialogFooter className="mt-4">
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => {
-                  setIsReturnDialogOpen(false);
-                  setSelectedBillForReturn(null);
-                  setReturnNotes("");
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                disabled={submittingReturn || !selectedBillForReturn}
-                className="bg-amber-600 hover:bg-amber-700 text-white"
-              >
-                {submittingReturn ? "Processing..." : "Confirm Return"}
-              </Button>
-            </DialogFooter>
-          </form>
+          )}
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => setDeleteTargetBill(null)} disabled={deletingBill}>
+              Cancel
+            </Button>
+            <Button type="button" variant="destructive" onClick={() => void handleConfirmDeleteBill()} disabled={deletingBill}>
+              {deletingBill ? "Deleting..." : "Confirm Delete"}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

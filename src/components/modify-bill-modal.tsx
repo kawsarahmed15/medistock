@@ -53,7 +53,7 @@ export function ModifyBillModal({
       const numericNeedle = trimmed.replace(/\D/g, "");
 
       const candidates = allBills.filter(
-        (b) => !b.number.startsWith("SR-") && b.status !== "rejected"
+        (b) => !b.number.startsWith("SR-") && b.status !== "rejected" && b.status !== "deleted"
       );
 
       let match = candidates.find(
