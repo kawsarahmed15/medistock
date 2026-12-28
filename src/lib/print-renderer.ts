@@ -164,7 +164,12 @@ export function renderBillHtml(
   const balanceDue = Math.max(0, total - advanceAmount);
   const cgst = tax / 2;
   const sgst = tax / 2;
-  const grossAmount = subtotal + discount;
+  const isPostDiscountBill =
+    discount > 0
+      ? Math.abs(total - (subtotal + tax)) <= Math.abs(total - (subtotal + tax - discount))
+      : true;
+  const grossAmount = isPostDiscountBill ? subtotal + discount : subtotal;
+  const taxableAmount = isPostDiscountBill ? subtotal : Math.max(0, subtotal - discount);
 
   const totalQty = items.reduce((s: number, it: any) => s + (Number(it.qty) || 0), 0);
   const totalFree = items.reduce((s: number, it: any) => s + (Number(it.freeQty) || 0), 0);
@@ -456,7 +461,7 @@ export function renderBillHtml(
             <div style="width: 240px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px; font-size: 11px;">
               <div style="display: flex; justify-content: space-between; margin-bottom: 3px;"><span>Gross Amount:</span><span style="font-family: monospace;">₹${grossAmount.toFixed(2)}</span></div>
               ${discount > 0 ? `<div style="display: flex; justify-content: space-between; color: #059669; margin-bottom: 3px;"><span>Discount:</span><span style="font-family: monospace;">-₹${discount.toFixed(2)}</span></div>` : ""}
-              <div style="display: flex; justify-content: space-between; margin-bottom: 3px;"><span>Taxable Amount:</span><span style="font-family: monospace;">₹${subtotal.toFixed(2)}</span></div>
+              <div style="display: flex; justify-content: space-between; margin-bottom: 3px;"><span>Taxable Amount:</span><span style="font-family: monospace;">₹${taxableAmount.toFixed(2)}</span></div>
               <div style="display: flex; justify-content: space-between; margin-bottom: 3px;"><span>CGST:</span><span style="font-family: monospace;">₹${cgst.toFixed(2)}</span></div>
               <div style="display: flex; justify-content: space-between; padding-bottom: 4px; border-bottom: 1px solid #cbd5e1; margin-bottom: 4px;"><span>SGST:</span><span style="font-family: monospace;">₹${sgst.toFixed(2)}</span></div>
               <div style="display: flex; justify-content: space-between; font-size: 14px; font-weight: bold; color: ${color};">

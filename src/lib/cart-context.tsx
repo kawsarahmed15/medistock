@@ -70,6 +70,7 @@ type CartCtx = {
   setCustomPrice: (productId: string, price: number, updateMemory?: boolean) => void;
   switchBatch: (oldProductId: string, newProduct: Product) => void;
   clear: (options?: { removeDraft?: boolean }) => void;
+  grossTotal: number;
   subtotal: number;
   tax: number;
   total: number;
@@ -741,40 +742,82 @@ export function CartProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  let grossTotal = 0;
   let subtotal = 0;
   let tax = 0;
-  let grossSum = 0;
   let discount = 0;
   let total = 0;
 
   if (isRetailer) {
-    items.forEach((i) => {
-      const lineGross = Number(((i.qty - (i.freeQty || 0)) * (i.customPrice ?? i.product.price)).toFixed(2));
+    const lineItems = items.map((i) => {
+      const billedQty = Math.max(0, i.qty - (i.freeQty || 0));
+      const rate = i.customPrice ?? i.product.price;
+      const lineGrossIncl = Number((billedQty * rate).toFixed(2));
       const taxRate = i.product.taxPercent != null ? i.product.taxPercent : 5;
-      const taxable = taxRate > 0 ? Number((lineGross / (1 + taxRate / 100)).toFixed(2)) : lineGross;
-      const taxAmount = Number((lineGross - taxable).toFixed(2));
+      return { lineGrossIncl, taxRate };
+    });
 
-      grossSum += lineGross;
+    grossTotal = Number(lineItems.reduce((s, l) => s + l.lineGrossIncl, 0).toFixed(2));
+    const rawDiscount = discountType === "percentage" ? (grossTotal * discountValue) / 100 : discountValue;
+    discount = Number(Math.min(grossTotal, Math.max(0, rawDiscount)).toFixed(2));
+
+    let allocatedDisc = 0;
+    lineItems.forEach((l, idx) => {
+      let itemDisc = 0;
+      if (discount > 0 && grossTotal > 0 && l.lineGrossIncl > 0) {
+        if (idx === lineItems.length - 1) {
+          itemDisc = Number(Math.max(0, discount - allocatedDisc).toFixed(2));
+        } else {
+          itemDisc = Number(((discount * l.lineGrossIncl) / grossTotal).toFixed(2));
+          allocatedDisc = Number((allocatedDisc + itemDisc).toFixed(2));
+        }
+      }
+      const lineAfterDiscIncl = Number(Math.max(0, l.lineGrossIncl - itemDisc).toFixed(2));
+      const taxable = l.taxRate > 0 ? Number((lineAfterDiscIncl / (1 + l.taxRate / 100)).toFixed(2)) : lineAfterDiscIncl;
+      const taxAmount = Number((lineAfterDiscIncl - taxable).toFixed(2));
       subtotal += taxable;
       tax += taxAmount;
     });
+
     subtotal = Number(subtotal.toFixed(2));
     tax = Number(tax.toFixed(2));
-    const rawDiscount = discountType === "percentage" ? (grossSum * discountValue) / 100 : discountValue;
-    discount = Number(rawDiscount.toFixed(2));
-    total = Number(Math.max(0, grossSum - discount).toFixed(2));
+    total = Number(Math.max(0, grossTotal - discount).toFixed(2));
   } else {
-    const rawSubtotal = items.reduce((s, i) => s + (i.qty - (i.freeQty || 0)) * (i.customPrice ?? i.product.price), 0);
-    subtotal = Number(rawSubtotal.toFixed(2));
-    const rawTax = items.reduce(
-      (s, i) =>
-        s + ((i.qty - (i.freeQty || 0)) * (i.customPrice ?? i.product.price) * (i.product.taxPercent ?? 0)) / 100,
-      0,
-    );
-    tax = Number(rawTax.toFixed(2));
-    const rawDiscount = discountType === "percentage" ? ((subtotal + tax) * discountValue) / 100 : discountValue;
-    discount = Number(rawDiscount.toFixed(2));
-    total = Number(Math.max(0, subtotal + tax - discount).toFixed(2));
+    // Wholesaler / GST-exclusive pricing:
+    // Bill discount is given from Gross Total (before GST) and allocated proportionally
+    // across items; GST is calculated on each item's discounted taxable value.
+    const lineItems = items.map((i) => {
+      const billedQty = Math.max(0, i.qty - (i.freeQty || 0));
+      const rate = i.customPrice ?? i.product.price;
+      const lineGross = Number((billedQty * rate).toFixed(2));
+      const taxRate = Number(i.product.taxPercent ?? 0);
+      return { lineGross, taxRate };
+    });
+
+    grossTotal = Number(lineItems.reduce((s, l) => s + l.lineGross, 0).toFixed(2));
+    const rawDiscount = discountType === "percentage" ? (grossTotal * discountValue) / 100 : discountValue;
+    discount = Number(Math.min(grossTotal, Math.max(0, rawDiscount)).toFixed(2));
+
+    let allocatedDisc = 0;
+    lineItems.forEach((l, idx) => {
+      let itemDisc = 0;
+      if (discount > 0 && grossTotal > 0 && l.lineGross > 0) {
+        if (idx === lineItems.length - 1) {
+          itemDisc = Number(Math.max(0, discount - allocatedDisc).toFixed(2));
+        } else {
+          itemDisc = Number(((discount * l.lineGross) / grossTotal).toFixed(2));
+          allocatedDisc = Number((allocatedDisc + itemDisc).toFixed(2));
+        }
+      }
+      const taxable = Number(Math.max(0, l.lineGross - itemDisc).toFixed(2));
+      const taxAmount = Number(((taxable * l.taxRate) / 100).toFixed(2));
+      subtotal += taxable;
+      tax += taxAmount;
+    });
+
+    subtotal = Number(subtotal.toFixed(2));
+    tax = Number(tax.toFixed(2));
+    total = Number(Math.max(0, subtotal + tax).toFixed(2));
   }
 
   const count = items.reduce((s, i) => s + i.qty, 0);
@@ -1084,6 +1127,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         setCustomPrice,
         switchBatch,
         clear,
+        grossTotal,
         subtotal,
         tax,
         total,

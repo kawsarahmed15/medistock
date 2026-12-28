@@ -1271,13 +1271,13 @@ function CartPage() {
         setDiscountPctInput(cart.discountValue ? String(cart.discountValue) : "");
       } else {
         setDiscountPctInput(
-          cart.subtotal > 0 && cart.discount > 0
-            ? String(Number(((cart.discount / cart.subtotal) * 100).toFixed(2)))
+          cart.grossTotal > 0 && cart.discount > 0
+            ? String(Number(((cart.discount / cart.grossTotal) * 100).toFixed(2)))
             : ""
         );
       }
     }
-  }, [cart.discountValue, cart.discountType, cart.discount, cart.subtotal, discountPctFocused]);
+  }, [cart.discountValue, cart.discountType, cart.discount, cart.grossTotal, discountPctFocused]);
 
   useEffect(() => {
     if (!discountFlatFocused) {
@@ -1294,10 +1294,10 @@ function CartPage() {
     width: 720,
   });
 
-  const grossTotal = isRetailer ? cart.subtotal + cart.tax : cart.subtotal;
-  const roundOff = cart.total - (cart.subtotal + cart.tax - cart.discount);
+  const grossTotal = cart.grossTotal;
+  const roundOff = cart.total - (cart.subtotal + cart.tax);
   const billDiscountPct =
-    cart.subtotal > 0 && cart.discount > 0 ? (cart.discount / cart.subtotal) * 100 : 0;
+    grossTotal > 0 && cart.discount > 0 ? (cart.discount / grossTotal) * 100 : 0;
   const billDiscountPctStr =
     billDiscountPct > 0
       ? ` (${billDiscountPct % 1 === 0 ? billDiscountPct.toFixed(0) : billDiscountPct.toFixed(1)}%)`
@@ -3149,7 +3149,7 @@ function CartPage() {
                   )}
                 </span>
                 <span className="text-[10px] text-muted-foreground font-mono">
-                  ₹{cart.subtotal.toFixed(2)}
+                  ₹{grossTotal.toFixed(2)}
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
@@ -6172,7 +6172,7 @@ function CheckoutFlowDialog({
                     </div>
                   )}
                   {(() => {
-                    const roundOff = cart.total - (cart.subtotal + cart.tax - cart.discount);
+                    const roundOff = cart.total - (cart.subtotal + cart.tax);
                     return Math.abs(roundOff) >= 0.01 ? (
                       <div className="flex justify-between text-muted-foreground">
                         <span>Round Off:</span>

@@ -190,8 +190,19 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
   const cgst = bill.tax / 2;
   const sgst = bill.tax / 2;
   const netPayable = bill.total;
+  const isPostDiscountBill =
+    (bill.discount || 0) > 0
+      ? Math.abs(bill.total - (bill.subtotal + bill.tax)) <=
+        Math.abs(bill.total - (bill.subtotal + bill.tax - (bill.discount || 0)))
+      : true;
+  const grossDisplay = isPostDiscountBill ? bill.subtotal + (bill.discount || 0) : bill.subtotal;
+  const taxableDisplay = isPostDiscountBill ? bill.subtotal : Math.max(0, bill.subtotal - (bill.discount || 0));
   const roundOff =
-    isReturn || bill.hasReturns ? 0 : bill.total - (bill.subtotal + bill.tax - (bill.discount || 0));
+    isReturn || bill.hasReturns
+      ? 0
+      : isPostDiscountBill
+        ? bill.total - (bill.subtotal + bill.tax)
+        : bill.total - (bill.subtotal + bill.tax - (bill.discount || 0));
 
   const regularItemsCount = isReturn
     ? bill.items.length
@@ -860,7 +871,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
               <div className="flex justify-between text-muted-foreground">
                 <span>Gross Amount</span>
                 <span className="font-mono text-foreground">
-                  {(bill.subtotal + (bill.discount || 0)).toFixed(2)}
+                  {grossDisplay.toFixed(2)}
                 </span>
               </div>
             )}
@@ -878,7 +889,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
             )}
             <div className="flex justify-between text-muted-foreground">
               <span>Taxable Amount</span>
-              <span className="font-mono text-foreground">{bill.subtotal.toFixed(2)}</span>
+              <span className="font-mono text-foreground">{taxableDisplay.toFixed(2)}</span>
             </div>
             <div className="flex justify-between text-muted-foreground">
               <span>CGST</span>
@@ -1321,7 +1332,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
             <div>
               Gross:{" "}
               <span className="font-semibold text-foreground">
-                {(bill.subtotal + (bill.discount || 0)).toFixed(2)}
+                {grossDisplay.toFixed(2)}
               </span>
             </div>
           )}
@@ -1339,7 +1350,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
           )}
           <div>
             Taxable:{" "}
-            <span className="font-semibold text-foreground">{bill.subtotal.toFixed(2)}</span>
+            <span className="font-semibold text-foreground">{taxableDisplay.toFixed(2)}</span>
           </div>
           <div>
             CGST: <span className="font-semibold text-foreground">{cgst.toFixed(2)}</span>

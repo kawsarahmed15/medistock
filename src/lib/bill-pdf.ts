@@ -732,8 +732,19 @@ export async function downloadBillPdf(
 
   // 4. Totals & Summary Box (kept intact — NEVER split across pages, NEVER overlapping signatures!)
   const netPayable = bill.total;
+  const isPostDiscountBill =
+    (bill.discount || 0) > 0
+      ? Math.abs(bill.total - (bill.subtotal + bill.tax)) <=
+        Math.abs(bill.total - (bill.subtotal + bill.tax - (bill.discount || 0)))
+      : true;
+  const grossDisplay = isPostDiscountBill ? bill.subtotal + (bill.discount || 0) : bill.subtotal;
+  const taxableDisplay = isPostDiscountBill ? bill.subtotal : Math.max(0, bill.subtotal - (bill.discount || 0));
   const roundOff =
-    isReturn || bill.hasReturns ? 0 : bill.total - (bill.subtotal + bill.tax - (bill.discount || 0));
+    isReturn || bill.hasReturns
+      ? 0
+      : isPostDiscountBill
+        ? bill.total - (bill.subtotal + bill.tax)
+        : bill.total - (bill.subtotal + bill.tax - (bill.discount || 0));
   const cgst = bill.tax / 2;
   const sgst = bill.tax / 2;
   const totalQty = bill.items.reduce((acc, item) => acc + Number(item.qty || 0), 0);
@@ -893,7 +904,7 @@ export async function downloadBillPdf(
     doc.text("Gross Amount", rightBoxLeft + 12, ty);
     doc.setTextColor(35, 35, 35);
     doc.setFont("helvetica", "bold");
-    doc.text((bill.subtotal + (bill.discount || 0)).toFixed(2), totalsValueX, ty, { align: "right" });
+    doc.text(grossDisplay.toFixed(2), totalsValueX, ty, { align: "right" });
   }
 
   if ((bill.discount || 0) > 0) {
@@ -918,7 +929,7 @@ export async function downloadBillPdf(
   doc.text("Taxable Amount", rightBoxLeft + 12, ty);
   doc.setTextColor(35, 35, 35);
   doc.setFont("helvetica", "bold");
-  doc.text(bill.subtotal.toFixed(2), totalsValueX, ty, { align: "right" });
+  doc.text(taxableDisplay.toFixed(2), totalsValueX, ty, { align: "right" });
 
   ty += 16;
   doc.setFont("helvetica", "normal");

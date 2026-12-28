@@ -350,8 +350,22 @@ function RevenuePage() {
   );
 
   const stats = useMemo(() => {
-    // Total Revenue = Sum of subtotals minus discounts (taxable revenue)
-    const totalRevenue = filteredBills.reduce((s, b) => s + ((b.subtotal || 0) - (b.discount || 0)), 0);
+    // Taxable revenue per bill:
+    // For new GST-after-discount bills, subtotal is ALREADY the post-discount taxable value.
+    // For legacy pre-discount bills, subtract discount from subtotal.
+    const getBillRevenue = (b: Bill) => {
+      const sub = b.subtotal || 0;
+      const tax = b.tax || 0;
+      const disc = b.discount || 0;
+      const tot = b.total || 0;
+      if (disc <= 0) return sub;
+      const isPostDiscount =
+        Math.abs(tot - (sub + tax)) <= Math.abs(tot - (sub + tax - disc));
+      return isPostDiscount ? sub : sub - disc;
+    };
+
+    // Total Revenue = Sum of taxable values (after discount, without double subtracting)
+    const totalRevenue = filteredBills.reduce((s, b) => s + getBillRevenue(b), 0);
     const totalTax = filteredBills.reduce((s, b) => s + (b.tax || 0), 0);
     const avgBill = filteredBills.length ? totalRevenue / filteredBills.length : 0;
 
@@ -400,19 +414,32 @@ function RevenuePage() {
 
   const detailData = useMemo(() => {
     if (!detailType) return [];
+    const getBillRevenue = (b: Bill) => {
+      const sub = b.subtotal || 0;
+      const tax = b.tax || 0;
+      const disc = b.discount || 0;
+      const tot = b.total || 0;
+      if (disc <= 0) return sub;
+      const isPostDiscount =
+        Math.abs(tot - (sub + tax)) <= Math.abs(tot - (sub + tax - disc));
+      return isPostDiscount ? sub : sub - disc;
+    };
     if (detailType === "revenue") {
-      return filteredBills.map((b) => ({
-        id: b.id,
-        number: b.number,
-        name: b.customerName || "Walk-in Customer",
-        date: new Date(b.createdAt).toLocaleDateString(),
-        amount: (b.subtotal || 0) - (b.discount || 0),
-        detail: `Subtotal: ${formatMoney(b.subtotal || 0)} - Disc: ${formatMoney(b.discount || 0)}`,
-      }));
+      return filteredBills.map((b) => {
+        const rev = getBillRevenue(b);
+        return {
+          id: b.id,
+          number: b.number,
+          name: b.customerName || "Walk-in Customer",
+          date: new Date(b.createdAt).toLocaleDateString(),
+          amount: rev,
+          detail: `Taxable: ${formatMoney(rev)} (Disc: ${formatMoney(b.discount || 0)})`,
+        };
+      });
     }
     if (detailType === "profit") {
       return filteredBills.map((b) => {
-        const rev = (b.subtotal || 0) - (b.discount || 0);
+        const rev = getBillRevenue(b);
         const cost = b.items.reduce((s, it) => s + (it.costPrice ?? 0) * (it.qty + (it.freeQty || 0)), 0);
         const profit = rev - cost;
         return {

@@ -876,33 +876,57 @@ router.post("/", async (req, res, next) => {
       let calcSubtotal = 0;
       let calcTax = 0;
       let grossTotal = 0;
+      let discountVal = Number(body.discount || 0);
 
-      for (const item of items) {
+      const preparedLines = items.map((item) => {
         const itemQty = Number(item.qty || 0);
         const itemPrice = Number(item.price || 0);
         const itemTaxPercent = Number(item.taxPercent || item.tax_percent || 0);
         const lineGross = Number((itemQty * itemPrice).toFixed(2));
         grossTotal += lineGross;
+        return { lineGross, itemTaxPercent };
+      });
+      grossTotal = Number(grossTotal.toFixed(2));
 
-        if (isRetailRole && !isReturn) {
-          const taxable = itemTaxPercent > 0 ? Number((lineGross / (1 + itemTaxPercent / 100)).toFixed(2)) : lineGross;
-          const lineTax = Number((lineGross - taxable).toFixed(2));
-          calcSubtotal += taxable;
-          calcTax += lineTax;
-        } else {
-          calcSubtotal += lineGross;
-          calcTax += (lineGross * itemTaxPercent) / 100;
+      if (!isReturn) {
+        discountVal = Number(Math.min(grossTotal, Math.max(0, discountVal)).toFixed(2));
+        let allocatedDisc = 0;
+        preparedLines.forEach((l, idx) => {
+          let itemDisc = 0;
+          if (discountVal > 0 && grossTotal > 0 && l.lineGross > 0) {
+            if (idx === preparedLines.length - 1) {
+              itemDisc = Number(Math.max(0, discountVal - allocatedDisc).toFixed(2));
+            } else {
+              itemDisc = Number(((discountVal * l.lineGross) / grossTotal).toFixed(2));
+              allocatedDisc = Number((allocatedDisc + itemDisc).toFixed(2));
+            }
+          }
+          const lineAfterDisc = Number(Math.max(0, l.lineGross - itemDisc).toFixed(2));
+          if (isRetailRole) {
+            const taxable = l.itemTaxPercent > 0 ? Number((lineAfterDisc / (1 + l.itemTaxPercent / 100)).toFixed(2)) : lineAfterDisc;
+            const lineTax = Number((lineAfterDisc - taxable).toFixed(2));
+            calcSubtotal += taxable;
+            calcTax += lineTax;
+          } else {
+            const lineTax = Number(((lineAfterDisc * l.itemTaxPercent) / 100).toFixed(2));
+            calcSubtotal += lineAfterDisc;
+            calcTax += lineTax;
+          }
+        });
+      } else {
+        for (const l of preparedLines) {
+          calcSubtotal += l.lineGross;
+          calcTax += (l.lineGross * l.itemTaxPercent) / 100;
         }
       }
 
       calcSubtotal = Number(calcSubtotal.toFixed(2));
       calcTax = Number(calcTax.toFixed(2));
-      let discountVal = Number(body.discount || 0);
       const calcTotal = isReturn
         ? Number((calcSubtotal + calcTax - discountVal).toFixed(2))
         : isRetailRole
           ? Number(Math.max(0, grossTotal - discountVal).toFixed(2))
-          : Number(Math.max(0, calcSubtotal + calcTax - discountVal).toFixed(2));
+          : Number(Math.max(0, calcSubtotal + calcTax).toFixed(2));
 
       const billSubtotal = body.subtotal != null ? Number(Number(body.subtotal).toFixed(2)) : calcSubtotal;
       const billTax = body.tax != null ? Number(Number(body.tax).toFixed(2)) : calcTax;
@@ -1695,29 +1719,44 @@ router.put("/:id", requireAdminOnly, async (req, res, next) => {
       let calcTax = 0;
       let grossTotal = 0;
 
-      for (const item of items) {
+      const preparedEditLines = items.map((item) => {
         const itemQty = Number(item.qty || 0);
         const itemPrice = Number(item.price || 0);
         const itemTaxPercent = Number(item.taxPercent || item.tax_percent || 0);
         const lineGross = Number((itemQty * itemPrice).toFixed(2));
         grossTotal += lineGross;
+        return { lineGross, itemTaxPercent };
+      });
+      grossTotal = Number(grossTotal.toFixed(2));
+      const discountVal = Number(Math.min(grossTotal, Math.max(0, Number(body.discount || 0))).toFixed(2));
 
-        if (isRetailRole) {
-          const taxable = itemTaxPercent > 0 ? Number((lineGross / (1 + itemTaxPercent / 100)).toFixed(2)) : lineGross;
-          calcSubtotal += taxable;
-          calcTax += Number((lineGross - taxable).toFixed(2));
-        } else {
-          calcSubtotal += lineGross;
-          calcTax += (lineGross * itemTaxPercent) / 100;
+      let allocatedEditDisc = 0;
+      preparedEditLines.forEach((l, idx) => {
+        let itemDisc = 0;
+        if (discountVal > 0 && grossTotal > 0 && l.lineGross > 0) {
+          if (idx === preparedEditLines.length - 1) {
+            itemDisc = Number(Math.max(0, discountVal - allocatedEditDisc).toFixed(2));
+          } else {
+            itemDisc = Number(((discountVal * l.lineGross) / grossTotal).toFixed(2));
+            allocatedEditDisc = Number((allocatedEditDisc + itemDisc).toFixed(2));
+          }
         }
-      }
+        const lineAfterDisc = Number(Math.max(0, l.lineGross - itemDisc).toFixed(2));
+        if (isRetailRole) {
+          const taxable = l.itemTaxPercent > 0 ? Number((lineAfterDisc / (1 + l.itemTaxPercent / 100)).toFixed(2)) : lineAfterDisc;
+          calcSubtotal += taxable;
+          calcTax += Number((lineAfterDisc - taxable).toFixed(2));
+        } else {
+          calcSubtotal += lineAfterDisc;
+          calcTax += Number(((lineAfterDisc * l.itemTaxPercent) / 100).toFixed(2));
+        }
+      });
 
       calcSubtotal = Number(calcSubtotal.toFixed(2));
       calcTax = Number(calcTax.toFixed(2));
-      const discountVal = Number(body.discount || 0);
       const calcTotal = isRetailRole
         ? Number(Math.max(0, grossTotal - discountVal).toFixed(2))
-        : Number(Math.max(0, calcSubtotal + calcTax - discountVal).toFixed(2));
+        : Number(Math.max(0, calcSubtotal + calcTax).toFixed(2));
 
       const billSubtotal = body.subtotal != null ? Number(Number(body.subtotal).toFixed(2)) : calcSubtotal;
       const billTax = body.tax != null ? Number(Number(body.tax).toFixed(2)) : calcTax;
