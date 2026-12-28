@@ -164,12 +164,20 @@ export function renderBillHtml(
   const balanceDue = Math.max(0, total - advanceAmount);
   const cgst = tax / 2;
   const sgst = tax / 2;
+  const isReturn = String(invoiceNo || "").startsWith("SR-");
   const isPostDiscountBill =
     discount > 0
       ? Math.abs(total - (subtotal + tax)) <= Math.abs(total - (subtotal + tax - discount))
       : true;
   const grossAmount = isPostDiscountBill ? subtotal + discount : subtotal;
   const taxableAmount = isPostDiscountBill ? subtotal : Math.max(0, subtotal - discount);
+  const roundOff =
+    isReturn || bill.hasReturns
+      ? 0
+      : isPostDiscountBill
+        ? Number((total - (subtotal + tax)).toFixed(2))
+        : Number((total - (subtotal + tax - discount)).toFixed(2));
+  const roundOffStr = `${roundOff > 0 ? "+" : roundOff < 0 ? "-" : ""}₹${Math.abs(roundOff).toFixed(2)}`;
 
   const totalQty = items.reduce((s: number, it: any) => s + (Number(it.qty) || 0), 0);
   const totalFree = items.reduce((s: number, it: any) => s + (Number(it.freeQty) || 0), 0);
@@ -360,6 +368,7 @@ export function renderBillHtml(
             <div style="display: flex; justify-content: space-between;"><span>Subtotal:</span><span>₹${subtotal.toFixed(2)}</span></div>
             ${discount > 0 ? `<div style="display: flex; justify-content: space-between;"><span>Discount:</span><span>-₹${discount.toFixed(2)}</span></div>` : ""}
             <div style="display: flex; justify-content: space-between;"><span>GST:</span><span>₹${tax.toFixed(2)}</span></div>
+            ${!isReturn ? `<div style="display: flex; justify-content: space-between;"><span>Round Off:</span><span>${roundOffStr}</span></div>` : ""}
             <div style="display: flex; justify-content: space-between; font-weight: bold; font-size: 13px; border-top: 1px solid #000; padding-top: 2px; margin-top: 2px;">
               <span>TOTAL:</span><span>₹${total.toFixed(2)}</span>
             </div>
@@ -464,6 +473,7 @@ export function renderBillHtml(
               <div style="display: flex; justify-content: space-between; margin-bottom: 3px;"><span>Taxable Amount:</span><span style="font-family: monospace;">₹${taxableAmount.toFixed(2)}</span></div>
               <div style="display: flex; justify-content: space-between; margin-bottom: 3px;"><span>CGST:</span><span style="font-family: monospace;">₹${cgst.toFixed(2)}</span></div>
               <div style="display: flex; justify-content: space-between; padding-bottom: 4px; border-bottom: 1px solid #cbd5e1; margin-bottom: 4px;"><span>SGST:</span><span style="font-family: monospace;">₹${sgst.toFixed(2)}</span></div>
+              ${!isReturn ? `<div style="display: flex; justify-content: space-between; margin-bottom: 4px; font-size: 10px; color: #475569;"><span>Round Off:</span><span style="font-family: monospace;">${roundOffStr}</span></div>` : ""}
               <div style="display: flex; justify-content: space-between; font-size: 14px; font-weight: bold; color: ${color};">
                 <span>NET PAYABLE:</span><span style="font-family: monospace;">₹${total.toFixed(2)}</span>
               </div>
@@ -554,7 +564,7 @@ export function renderBillHtml(
                   <div style="margin-top: 2px;">${escapeHtml(cust.termsText || "Goods once sold cannot be returned.")}</div>
                 </div>
                 <div style="text-align: right; min-width: 140px;">
-                  <div style="font-size: 9px; color: #475569;">Subtotal: ₹${subtotal.toFixed(2)} | GST: ₹${tax.toFixed(2)}</div>
+                  <div style="font-size: 9px; color: #475569;">Subtotal: ₹${subtotal.toFixed(2)} | GST: ₹${tax.toFixed(2)}${!isReturn ? ` | Round Off: ${roundOffStr}` : ""}</div>
                   <div style="font-size: 15px; font-weight: 800; border: 2px double #0f172a; padding: 2px 6px; margin-top: 3px; display: inline-block;">
                     TOTAL: ₹${total.toFixed(2)}
                   </div>
@@ -636,7 +646,7 @@ export function renderBillHtml(
                 <div style="font-size: 8.5px; color: #333; margin-top: 1px;">${escapeHtml(cust.termsText || "Goods once sold will not be taken back without valid bill.")}</div>
               </div>
               <div style="text-align: right;">
-                <div>Gross: ₹${grossAmount.toFixed(2)} | GST: ₹${tax.toFixed(2)}</div>
+                <div>Gross: ₹${grossAmount.toFixed(2)} | GST: ₹${tax.toFixed(2)}${!isReturn ? ` | Round Off: ${roundOffStr}` : ""}</div>
                 <div style="font-size: 14px; font-weight: 900; border: 1.5px solid #000; padding: 2px 6px; margin-top: 2px; display: inline-block;">
                   NET: ₹${total.toFixed(2)}
                 </div>
@@ -710,7 +720,7 @@ export function renderBillHtml(
                 <div style="margin-top: 2px;">${escapeHtml(cust.termsText || "Goods once sold are not refundable.")}</div>
               </div>
               <div style="text-align: right;">
-                <div style="font-size: 9px; color: #64748b;">Subtotal: ₹${subtotal.toFixed(2)} | GST: ₹${tax.toFixed(2)}</div>
+                <div style="font-size: 9px; color: #64748b;">Subtotal: ₹${subtotal.toFixed(2)} | GST: ₹${tax.toFixed(2)}${!isReturn ? ` | Round Off: ${roundOffStr}` : ""}</div>
                 <div style="background: #18232d; color: #fff; font-size: 14px; font-weight: bold; padding: 3px 10px; border-radius: 3px; display: inline-block; margin-top: 3px;">
                   GRAND TOTAL: ₹${total.toFixed(2)}
                 </div>
@@ -843,6 +853,7 @@ export function renderBillHtml(
               ${discount > 0 ? `<div style="display: flex; justify-content: space-between; color: #059669;"><span>Discount:</span><span style="font-family: monospace;">-₹${discount.toFixed(2)}</span></div>` : ""}
               <div style="display: flex; justify-content: space-between;"><span>SGST:</span><span style="font-family: monospace;">₹${sgst.toFixed(2)}</span></div>
               <div style="display: flex; justify-content: space-between;"><span>CGST:</span><span style="font-family: monospace;">₹${cgst.toFixed(2)}</span></div>
+              ${!isReturn ? `<div style="display: flex; justify-content: space-between; color: #475569;"><span>Round Off:</span><span style="font-family: monospace;">${roundOffStr}</span></div>` : ""}
             </div>
             <div style="font-size: 8px; color: #64748b; text-align: right; margin: 2px 0;">
               ${escapeHtml(amountInWords)}

@@ -762,7 +762,7 @@ export async function downloadBillPdf(
   rightBoxHeight += 16; // CGST
   rightBoxHeight += 16; // SGST
   rightBoxHeight += 6; // Divider
-  if (!isReturn && Math.abs(roundOff) >= 0.005) rightBoxHeight += 12; // Round Off
+  if (!isReturn) rightBoxHeight += 12; // Round Off
   rightBoxHeight += 16; // NET PAYABLE
   if (!isReturn) {
     rightBoxHeight += 8 + 14 + 14; // Divider + Paid + Balance
@@ -951,7 +951,7 @@ export async function downloadBillPdf(
   doc.setDrawColor(220, 220, 220);
   doc.line(rightBoxLeft + 12, ty, totalsValueX, ty);
 
-  if (!isReturn && Math.abs(roundOff) >= 0.005) {
+  if (!isReturn) {
     ty += 12;
     doc.setFontSize(8);
     doc.setFont("helvetica", "normal");

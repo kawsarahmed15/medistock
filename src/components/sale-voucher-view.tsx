@@ -899,7 +899,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
               <span>SGST</span>
               <span className="font-mono text-foreground">{sgst.toFixed(2)}</span>
             </div>
-            {!isReturn && Math.abs(roundOff) >= 0.005 && (
+            {!isReturn && (
               <div className="flex justify-between text-xs text-muted-foreground pt-1">
                 <span>Round Off</span>
                 <span className="font-mono">
@@ -1358,7 +1358,7 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
           <div>
             SGST: <span className="font-semibold text-foreground">{sgst.toFixed(2)}</span>
           </div>
-          {!isReturn && Math.abs(roundOff) >= 0.005 && (
+          {!isReturn && (
             <div>
               Round Off:{" "}
               <span className="font-semibold text-foreground">
