@@ -348,7 +348,43 @@ function BillsPage() {
       });
       subtotal = Number(subtotal.toFixed(2));
       tax = Number(tax.toFixed(2));
-      const total = Number((subtotal + tax).toFixed(2));
+
+      const origSubtotal = selectedBillForReturn.originalSubtotal ?? selectedBillForReturn.subtotal ?? 0;
+      const origTax = selectedBillForReturn.originalTax ?? selectedBillForReturn.tax ?? 0;
+      const origDiscount = selectedBillForReturn.originalDiscount ?? selectedBillForReturn.discount ?? 0;
+      const origTotal = selectedBillForReturn.originalTotal ?? selectedBillForReturn.total ?? 0;
+      const alreadyReturnedDiscount = selectedBillForReturn.returnedDiscount ?? 0;
+      const alreadyReturnedTotal = selectedBillForReturn.returnedTotal ?? 0;
+      const remainingDiscount = Math.max(0, Number((origDiscount + alreadyReturnedDiscount).toFixed(2)));
+      const remainingTotal = Math.max(0, Number((origTotal + alreadyReturnedTotal).toFixed(2)));
+
+      const allItemsFullyReturned = selectedBillForReturn.items.every((it, idx) => {
+        if (it.qty <= 0 || it.isReturnItem) return true;
+        const itemKey = getItemKey(it, idx);
+        const alreadyReturned = getAlreadyReturnedQtyForBillItem(selectedBillForReturn, it);
+        const maxReturnable = Math.max(0, it.qty - alreadyReturned);
+        const userQty = Math.min(maxReturnable, Math.max(0, returnQuantities[itemKey] || 0));
+        return alreadyReturned + userQty + 0.0001 >= it.qty;
+      });
+
+      let discount = 0;
+      let total = 0;
+      if (allItemsFullyReturned) {
+        discount = remainingDiscount > 0 ? Number((-remainingDiscount).toFixed(2)) : 0;
+        total = remainingTotal > 0 ? Number((-remainingTotal).toFixed(2)) : 0;
+      } else {
+        const origGross = origSubtotal + origTax;
+        const returnGrossAbs = Math.abs(subtotal + tax);
+        if (remainingDiscount > 0 && origGross > 0 && returnGrossAbs > 0) {
+          const ratio = Math.min(1, returnGrossAbs / origGross);
+          const discReversal = Math.min(remainingDiscount, Number((origDiscount * ratio).toFixed(2)));
+          discount = discReversal > 0 ? Number((-discReversal).toFixed(2)) : 0;
+        }
+        const computedTotal = Number((subtotal + tax - discount).toFixed(2));
+        total = Math.abs(computedTotal) > remainingTotal
+          ? (remainingTotal > 0 ? Number((-remainingTotal).toFixed(2)) : 0)
+          : computedTotal;
+      }
 
       const returnBill = await billsStore.add({
         customerName: selectedBillForReturn.customerName,
@@ -361,9 +397,10 @@ function BillsPage() {
         paymentMethod: selectedBillForReturn.paymentMethod as any,
         subtotal: subtotal,
         tax: tax,
-        discount: 0,
+        discount: discount,
         total: total,
         isReturn: true, // triggers backend logic for SR- prefix & inventory stock restoration
+        originalBillId: selectedBillForReturn.id,
         items: returnedItems as any,
       } as any);
 
@@ -380,15 +417,25 @@ function BillsPage() {
   };
 
   const returnSummary = useMemo(() => {
-    if (!selectedBillForReturn) return { totalQty: 0, subtotal: 0, tax: 0, total: 0 };
+    if (!selectedBillForReturn) {
+      return { totalQty: 0, subtotal: 0, tax: 0, discountReversal: 0, isFullReturn: false, total: 0 };
+    }
     let subtotal = 0;
     let tax = 0;
     let totalQty = 0;
+    let allItemsFullyReturned = true;
+    let hasPositiveItem = false;
 
     selectedBillForReturn.items.forEach((it, idx) => {
       if (it.qty <= 0 || it.isReturnItem) return;
+      hasPositiveItem = true;
       const itemKey = getItemKey(it, idx);
-      const qty = returnQuantities[itemKey] || 0;
+      const alreadyReturned = getAlreadyReturnedQtyForBillItem(selectedBillForReturn, it);
+      const maxReturnable = Math.max(0, it.qty - alreadyReturned);
+      const qty = Math.min(maxReturnable, Math.max(0, returnQuantities[itemKey] || 0));
+      if (alreadyReturned + qty + 0.0001 < it.qty) {
+        allItemsFullyReturned = false;
+      }
       if (qty > 0) {
         totalQty += qty;
         const lineCost = Number((it.price * qty).toFixed(2));
@@ -398,13 +445,46 @@ function BillsPage() {
       }
     });
 
+    subtotal = Number(subtotal.toFixed(2));
+    tax = Number(tax.toFixed(2));
+
+    const isFullReturn = hasPositiveItem && allItemsFullyReturned && totalQty > 0;
+    const origSubtotal = selectedBillForReturn.originalSubtotal ?? selectedBillForReturn.subtotal ?? 0;
+    const origTax = selectedBillForReturn.originalTax ?? selectedBillForReturn.tax ?? 0;
+    const origDiscount = selectedBillForReturn.originalDiscount ?? selectedBillForReturn.discount ?? 0;
+    const origTotal = selectedBillForReturn.originalTotal ?? selectedBillForReturn.total ?? 0;
+    const alreadyReturnedDiscount = selectedBillForReturn.returnedDiscount ?? 0;
+    const alreadyReturnedTotal = selectedBillForReturn.returnedTotal ?? 0;
+    const remainingDiscount = Math.max(0, Number((origDiscount + alreadyReturnedDiscount).toFixed(2)));
+    const remainingTotal = Math.max(0, Number((origTotal + alreadyReturnedTotal).toFixed(2)));
+
+    let discountReversal = 0;
+    let total = Number((subtotal + tax).toFixed(2));
+    if (totalQty > 0) {
+      if (isFullReturn) {
+        discountReversal = remainingDiscount;
+        total = remainingTotal;
+      } else {
+        const origGross = origSubtotal + origTax;
+        const returnGross = subtotal + tax;
+        if (remainingDiscount > 0 && origGross > 0 && returnGross > 0) {
+          const ratio = Math.min(1, returnGross / origGross);
+          discountReversal = Math.min(remainingDiscount, Number((origDiscount * ratio).toFixed(2)));
+        }
+        const computedTotal = Number((returnGross - discountReversal).toFixed(2));
+        total = Math.min(remainingTotal, computedTotal);
+      }
+    }
+
     return {
       totalQty,
-      subtotal: Number(subtotal.toFixed(2)),
-      tax: Number(tax.toFixed(2)),
-      total: Number((subtotal + tax).toFixed(2)),
+      subtotal,
+      tax,
+      discountReversal: Number(discountReversal.toFixed(2)),
+      isFullReturn,
+      total: Number(total.toFixed(2)),
     };
-  }, [selectedBillForReturn, returnQuantities]);
+  }, [selectedBillForReturn, returnQuantities, bills]);
 
   const setRange = (r: FilterRange) => {
     navigate({
@@ -1470,6 +1550,17 @@ function BillsPage() {
                         <div className="text-xs text-amber-700 dark:text-amber-400 mt-0.5">
                           {returnSummary.totalQty} item{returnSummary.totalQty === 1 ? "" : "s"} selected
                           {returnSummary.tax > 0 && ` (Subtotal: ${formatMoney(returnSummary.subtotal)} + Tax: ${formatMoney(returnSummary.tax)})`}
+                          {returnSummary.discountReversal > 0 && (
+                            <span className="block font-medium mt-0.5">
+                              Discount Reversed: -{formatMoney(returnSummary.discountReversal)}
+                              {returnSummary.isFullReturn ? " (Full bill settled to ₹0.00)" : " (Proportional)"}
+                            </span>
+                          )}
+                          {returnSummary.discountReversal === 0 && returnSummary.isFullReturn && (
+                            <span className="block font-medium mt-0.5">
+                              Full bill return — invoice settles to ₹0.00
+                            </span>
+                          )}
                         </div>
                       </div>
                       <div className="text-xl font-black text-amber-700 dark:text-amber-300 tabular-nums">

@@ -385,12 +385,14 @@ async function attachReturnsToBills(connOrPool, userId, bills) {
     if (matchingReturns.length > 0) {
       let returnedSubtotal = 0;
       let returnedTax = 0;
+      let returnedDiscount = 0;
       let returnedTotal = 0;
       const attachedReturnItems = [];
 
       for (const rb of matchingReturns) {
         returnedSubtotal += Number(rb.subtotal || 0);
         returnedTax += Number(rb.tax || 0);
+        returnedDiscount += Number(rb.discount || 0);
         returnedTotal += Number(rb.total || 0);
 
         for (const it of rb.items) {
@@ -419,13 +421,16 @@ async function attachReturnsToBills(connOrPool, userId, bills) {
 
       bill.original_subtotal = Number(bill.subtotal || 0);
       bill.original_tax = Number(bill.tax || 0);
+      bill.original_discount = Number(bill.discount || 0);
       bill.original_total = Number(bill.total || 0);
       bill.returned_subtotal = Number(returnedSubtotal.toFixed(2));
       bill.returned_tax = Number(returnedTax.toFixed(2));
+      bill.returned_discount = Number(returnedDiscount.toFixed(2));
       bill.returned_total = Number(returnedTotal.toFixed(2));
 
       bill.subtotal = Number((Number(bill.subtotal || 0) + returnedSubtotal).toFixed(2));
       bill.tax = Number((Number(bill.tax || 0) + returnedTax).toFixed(2));
+      bill.discount = Number((Number(bill.discount || 0) + returnedDiscount).toFixed(2));
       bill.total = Number((Number(bill.total || 0) + returnedTotal).toFixed(2));
 
       bill.items = [...(bill.items || []), ...attachedReturnItems];
@@ -433,6 +438,7 @@ async function attachReturnsToBills(connOrPool, userId, bills) {
       bill.returns = matchingReturns.map((rb) => ({
         id: rb.id,
         number: rb.number,
+        discount: Number(rb.discount || 0),
         total: Number(rb.total || 0),
         created_at: rb.created_at,
       }));
@@ -889,7 +895,7 @@ router.post("/", async (req, res, next) => {
 
       calcSubtotal = Number(calcSubtotal.toFixed(2));
       calcTax = Number(calcTax.toFixed(2));
-      const discountVal = Number(body.discount || 0);
+      let discountVal = Number(body.discount || 0);
       const calcTotal = isReturn
         ? Number((calcSubtotal + calcTax - discountVal).toFixed(2))
         : isRetailRole
@@ -898,9 +904,134 @@ router.post("/", async (req, res, next) => {
 
       const billSubtotal = body.subtotal != null ? Number(Number(body.subtotal).toFixed(2)) : calcSubtotal;
       const billTax = body.tax != null ? Number(Number(body.tax).toFixed(2)) : calcTax;
-      const billTotal = isReturn
+      let billTotal = isReturn
         ? Number((billSubtotal + billTax - discountVal).toFixed(2))
         : (body.total != null ? Number(Number(body.total).toFixed(2)) : calcTotal);
+
+      // For Sale Returns linked to an original invoice, reverse discount proportionally on partial
+      // returns and settle exact remaining discount & total (including round-off / tax rounding)
+      // to 0.00 when all quantities from the original invoice are returned.
+      if (isReturn) {
+        let origBill = null;
+        if (body.originalBillId) {
+          const [origRows] = await conn.query(
+            `SELECT id, number, subtotal, tax, discount, total
+             FROM bills
+             WHERE user_id = ? AND id = ? AND number NOT LIKE 'SR-%' AND (status IS NULL OR status != 'rejected')
+             LIMIT 1 FOR UPDATE`,
+            [req.auth.userId, String(body.originalBillId).trim()]
+          );
+          origBill = origRows[0] || null;
+        }
+        if (!origBill && body.customerNotes) {
+          const invMatch = String(body.customerNotes).match(/\b(INV-\d+)\b/i);
+          if (invMatch) {
+            const [origRows] = await conn.query(
+              `SELECT id, number, subtotal, tax, discount, total
+               FROM bills
+               WHERE user_id = ? AND number = ? AND (status IS NULL OR status != 'rejected')
+               LIMIT 1 FOR UPDATE`,
+              [req.auth.userId, invMatch[1].toUpperCase()]
+            );
+            origBill = origRows[0] || null;
+          }
+        }
+
+        if (origBill) {
+          const [origItems] = await conn.query(
+            `SELECT product_id, name, batch, qty FROM bill_items WHERE user_id = ? AND bill_id = ?`,
+            [req.auth.userId, origBill.id]
+          );
+
+          const [prevReturnRows] = await conn.query(
+            `SELECT id, number, customer_notes, subtotal, tax, discount, total
+             FROM bills
+             WHERE user_id = ? AND number LIKE 'SR-%' AND (status IS NULL OR status != 'rejected')`,
+            [req.auth.userId]
+          );
+          const matchingPrevReturns = prevReturnRows.filter((rb) => {
+            const notes = String(rb.customer_notes || "").trim();
+            return notes.includes(String(origBill.number).trim()) || notes.includes(String(origBill.id).trim());
+          });
+
+          let alreadyReturnedDiscount = 0;
+          let alreadyReturnedTotal = 0;
+          const prevReturnQtyByKey = new Map();
+
+          if (matchingPrevReturns.length > 0) {
+            const prevIds = matchingPrevReturns.map((r) => r.id);
+            const prevPh = prevIds.map(() => "?").join(",");
+            const [prevItems] = await conn.query(
+              `SELECT product_id, name, batch, qty FROM bill_items WHERE user_id = ? AND bill_id IN (${prevPh})`,
+              [req.auth.userId, ...prevIds]
+            );
+            for (const rb of matchingPrevReturns) {
+              alreadyReturnedDiscount += Number(rb.discount || 0);
+              alreadyReturnedTotal += Number(rb.total || 0);
+            }
+            for (const pi of prevItems) {
+              const idPart = (pi.product_id || "").trim() || String(pi.name || "").trim().toLowerCase();
+              const batchPart = String(pi.batch || "").trim().toUpperCase();
+              const key = `${idPart}::${batchPart}`;
+              prevReturnQtyByKey.set(key, Number(((prevReturnQtyByKey.get(key) || 0) + Math.abs(Number(pi.qty || 0))).toFixed(4)));
+            }
+          }
+
+          // Combine original sold qty and cumulative returned qty (previous + this return) per item/batch
+          const soldQtyByKey = new Map();
+          for (const oi of origItems) {
+            const q = Number(oi.qty || 0);
+            if (q <= 0) continue;
+            const idPart = (oi.product_id || "").trim() || String(oi.name || "").trim().toLowerCase();
+            const batchPart = String(oi.batch || "").trim().toUpperCase();
+            const key = `${idPart}::${batchPart}`;
+            soldQtyByKey.set(key, Number(((soldQtyByKey.get(key) || 0) + q).toFixed(4)));
+          }
+
+          const newReturnQtyByKey = new Map();
+          for (const ni of items) {
+            const idPart = (ni.productId || ni.product_id || "").trim() || String(ni.name || "").trim().toLowerCase();
+            const batchPart = String(ni.batch || "").trim().toUpperCase();
+            const key = `${idPart}::${batchPart}`;
+            newReturnQtyByKey.set(key, Number(((newReturnQtyByKey.get(key) || 0) + Math.abs(Number(ni.qty || 0))).toFixed(4)));
+          }
+
+          let isFullReturn = soldQtyByKey.size > 0;
+          for (const [key, soldQty] of soldQtyByKey.entries()) {
+            const totalReturnedForKey = (prevReturnQtyByKey.get(key) || 0) + (newReturnQtyByKey.get(key) || 0);
+            if (totalReturnedForKey + 0.0001 < soldQty) {
+              isFullReturn = false;
+              break;
+            }
+          }
+
+          const origSubtotal = Number(origBill.subtotal || 0);
+          const origTax = Number(origBill.tax || 0);
+          const origDiscount = Number(origBill.discount || 0);
+          const origTotal = Number(origBill.total || 0);
+          const remainingDiscount = Math.max(0, Number((origDiscount + alreadyReturnedDiscount).toFixed(2)));
+          const remainingTotal = Math.max(0, Number((origTotal + alreadyReturnedTotal).toFixed(2)));
+
+          if (isFullReturn) {
+            discountVal = remainingDiscount > 0 ? Number((-remainingDiscount).toFixed(2)) : 0;
+            billTotal = remainingTotal > 0 ? Number((-remainingTotal).toFixed(2)) : 0;
+          } else {
+            const origGross = origSubtotal + origTax;
+            const returnGrossAbs = Math.abs(billSubtotal + billTax);
+            if (remainingDiscount > 0 && origGross > 0 && returnGrossAbs > 0) {
+              const ratio = Math.min(1, returnGrossAbs / origGross);
+              const discReversal = Math.min(remainingDiscount, Number((origDiscount * ratio).toFixed(2)));
+              discountVal = discReversal > 0 ? Number((-discReversal).toFixed(2)) : 0;
+            } else {
+              discountVal = 0;
+            }
+            const computedReturnTotal = Number((billSubtotal + billTax - discountVal).toFixed(2));
+            billTotal = Math.abs(computedReturnTotal) > remainingTotal
+              ? (remainingTotal > 0 ? Number((-remainingTotal).toFixed(2)) : 0)
+              : computedReturnTotal;
+          }
+        }
+      }
 
       let customerDrugLicNo = body.customerDrugLicNo ? String(body.customerDrugLicNo).trim().toUpperCase() : null;
       if (!customerDrugLicNo && customerPhone) {

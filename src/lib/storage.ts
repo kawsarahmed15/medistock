@@ -84,12 +84,14 @@ export type Bill = {
   cashier?: string;
   originalSubtotal?: number;
   originalTax?: number;
+  originalDiscount?: number;
   originalTotal?: number;
   returnedSubtotal?: number;
   returnedTax?: number;
+  returnedDiscount?: number;
   returnedTotal?: number;
   hasReturns?: boolean;
-  returns?: Array<{ id: string; number: string; total: number; date?: string; created_at?: string }>;
+  returns?: Array<{ id: string; number: string; discount?: number; total: number; date?: string; created_at?: string }>;
 };
 
 export type SaleChallanStatus = "draft" | "issued" | "partially_billed" | "billed" | "cancelled";
@@ -344,9 +346,11 @@ type BillRow = {
   pharmacy_drug_lic_no?: string | null;
   original_subtotal?: number | string | null;
   original_tax?: number | string | null;
+  original_discount?: number | string | null;
   original_total?: number | string | null;
   returned_subtotal?: number | string | null;
   returned_tax?: number | string | null;
+  returned_discount?: number | string | null;
   returned_total?: number | string | null;
   has_returns?: boolean;
   returns?: any[];
@@ -408,9 +412,11 @@ function rowToBill(b: BillRow, items: BillItemRow[]): Bill {
     pharmacyDrugLicNo: b.pharmacy_drug_lic_no ?? undefined,
     originalSubtotal: num(b.original_subtotal),
     originalTax: num(b.original_tax),
+    originalDiscount: num(b.original_discount),
     originalTotal: num(b.original_total),
     returnedSubtotal: num(b.returned_subtotal),
     returnedTax: num(b.returned_tax),
+    returnedDiscount: num(b.returned_discount),
     returnedTotal: num(b.returned_total),
     hasReturns: Boolean(b.has_returns),
     returns: b.returns || [],
@@ -488,7 +494,7 @@ export const billsStore = {
     const data = await apiRequest<BillResponse>(`/bills/${id}`, { auth: true });
     return data ? rowToBill(data, data.items || []) : null;
   },
-  async add(b: Omit<Bill, "id" | "number" | "createdAt" | "status" | "approvedAt" | "approvedBy"> & { status?: string; draftId?: string }): Promise<Bill> {
+  async add(b: Omit<Bill, "id" | "number" | "createdAt" | "status" | "approvedAt" | "approvedBy"> & { status?: string; draftId?: string; originalBillId?: string }): Promise<Bill> {
     const data = await apiRequest<BillResponse>("/bills", { method: "POST", body: b, auth: true });
     return rowToBill(data, data.items || []);
   },
@@ -779,12 +785,14 @@ export type Purchase = {
   createdBy?: string;
   originalSubtotal?: number;
   originalTax?: number;
+  originalDiscount?: number;
   originalTotal?: number;
   returnedSubtotal?: number;
   returnedTax?: number;
+  returnedDiscount?: number;
   returnedTotal?: number;
   hasReturns?: boolean;
-  returns?: Array<{ id: string; number: string; total: number; date?: string; created_at?: string }>;
+  returns?: Array<{ id: string; number: string; discount?: number; total: number; date?: string; created_at?: string }>;
   items: PurchaseItem[];
 };
 

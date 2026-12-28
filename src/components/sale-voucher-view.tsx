@@ -190,7 +190,8 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
   const cgst = bill.tax / 2;
   const sgst = bill.tax / 2;
   const netPayable = bill.total;
-  const roundOff = isReturn ? 0 : bill.total - (bill.subtotal + bill.tax - (bill.discount || 0));
+  const roundOff =
+    isReturn || bill.hasReturns ? 0 : bill.total - (bill.subtotal + bill.tax - (bill.discount || 0));
 
   const regularItemsCount = isReturn
     ? bill.items.length
@@ -838,7 +839,10 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
                 <div className="flex justify-between text-muted-foreground">
                   <span>Original Gross</span>
                   <span className="font-mono text-foreground">
-                    {((bill.originalSubtotal ?? bill.subtotal) + (bill.discount || 0)).toFixed(2)}
+                    {(
+                      (bill.originalSubtotal ?? bill.subtotal) +
+                      (bill.originalDiscount ?? bill.discount ?? 0)
+                    ).toFixed(2)}
                   </span>
                 </div>
                 <div className="flex justify-between text-amber-600 dark:text-amber-400 font-medium">
@@ -863,6 +867,12 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
               <div className="flex justify-between text-success">
                 <span>Discount</span>
                 <span className="font-mono font-medium">-{bill.discount!.toFixed(2)}</span>
+              </div>
+            )}
+            {(bill.discount || 0) < 0 && (
+              <div className="flex justify-between text-amber-600 dark:text-amber-400">
+                <span>Discount Reversed</span>
+                <span className="font-mono font-medium">+{Math.abs(bill.discount!).toFixed(2)}</span>
               </div>
             )}
             <div className="flex justify-between text-muted-foreground">
@@ -1277,7 +1287,10 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
               <div>
                 Orig. Gross:{" "}
                 <span className="font-semibold text-foreground">
-                  {((bill.originalSubtotal ?? bill.subtotal) + (bill.discount || 0)).toFixed(2)}
+                  {(
+                    (bill.originalSubtotal ?? bill.subtotal) +
+                    (bill.originalDiscount ?? bill.discount ?? 0)
+                  ).toFixed(2)}
                 </span>
               </div>
               <div className="text-amber-600 dark:text-amber-400 font-medium">
@@ -1296,6 +1309,12 @@ export function SaleVoucherView({ bill, mode, onClose, onBillUpdated }: SaleVouc
             <div className="text-success">
               Discount:{" "}
               <span className="font-medium">-{bill.discount!.toFixed(2)}</span>
+            </div>
+          )}
+          {(bill.discount || 0) < 0 && (
+            <div className="text-amber-600 dark:text-amber-400">
+              Disc. Reversed:{" "}
+              <span className="font-medium">+{Math.abs(bill.discount!).toFixed(2)}</span>
             </div>
           )}
           <div>

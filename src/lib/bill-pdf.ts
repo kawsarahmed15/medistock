@@ -732,7 +732,8 @@ export async function downloadBillPdf(
 
   // 4. Totals & Summary Box (kept intact — NEVER split across pages, NEVER overlapping signatures!)
   const netPayable = bill.total;
-  const roundOff = isReturn ? 0 : bill.total - (bill.subtotal + bill.tax - (bill.discount || 0));
+  const roundOff =
+    isReturn || bill.hasReturns ? 0 : bill.total - (bill.subtotal + bill.tax - (bill.discount || 0));
   const cgst = bill.tax / 2;
   const sgst = bill.tax / 2;
   const totalQty = bill.items.reduce((acc, item) => acc + Number(item.qty || 0), 0);
@@ -745,7 +746,7 @@ export async function downloadBillPdf(
 
   let rightBoxHeight = 16; // top padding + Gross Amount / Original Gross baseline
   if ((bill as any).hasReturns && (bill as any).returnedSubtotal) rightBoxHeight += 16; // Sale Return row
-  if ((bill.discount || 0) > 0) rightBoxHeight += 16;
+  if ((bill.discount || 0) !== 0) rightBoxHeight += 16;
   rightBoxHeight += 16; // Taxable Amount
   rightBoxHeight += 16; // CGST
   rightBoxHeight += 16; // SGST
@@ -876,7 +877,9 @@ export async function downloadBillPdf(
     doc.text("Original Gross", rightBoxLeft + 12, ty);
     doc.setTextColor(35, 35, 35);
     doc.setFont("helvetica", "bold");
-    const origGross = ((bill as any).originalSubtotal ?? bill.subtotal) + (bill.discount || 0);
+    const origGross =
+      ((bill as any).originalSubtotal ?? bill.subtotal) +
+      ((bill as any).originalDiscount ?? bill.discount ?? 0);
     doc.text(origGross.toFixed(2), totalsValueX, ty, { align: "right" });
 
     ty += 16;
@@ -900,6 +903,13 @@ export async function downloadBillPdf(
     doc.text("Discount", rightBoxLeft + 12, ty);
     doc.setFont("helvetica", "bold");
     doc.text(`-${(bill.discount || 0).toFixed(2)}`, totalsValueX, ty, { align: "right" });
+  } else if ((bill.discount || 0) < 0) {
+    ty += 16;
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(217, 119, 6); // amber
+    doc.text("Discount Reversed", rightBoxLeft + 12, ty);
+    doc.setFont("helvetica", "bold");
+    doc.text(`+${Math.abs(bill.discount || 0).toFixed(2)}`, totalsValueX, ty, { align: "right" });
   }
 
   ty += 16;
