@@ -73,6 +73,10 @@ type CartCtx = {
   grossTotal: number;
   subtotal: number;
   tax: number;
+  roundOff: number;
+  autoRoundOff: number;
+  isCustomRoundOff: boolean;
+  setCustomRoundOff: (r: number | null) => void;
   total: number;
   count: number;
   customer: Customer;
@@ -269,6 +273,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [advancePaymentMethod, setAdvancePaymentMethod] = useState<"cash" | "online">(initialDataRef.current().advancePaymentMethod);
   const [discountValue, setDiscountValue] = useState(initialDataRef.current().discountValue);
   const [discountType, setDiscountType] = useState<"percentage" | "flat">(initialDataRef.current().discountType);
+  const [customRoundOff, setCustomRoundOff] = useState<number | null>(null);
   const [activeDraftId, setActiveDraftId] = useState<string | null>(initialDataRef.current().activeDraftId);
   const [activeDraftRestored, setActiveDraftRestored] = useState<boolean>(initialDataRef.current().wasRestored);
   const [drafts, setDrafts] = useState<DraftBill[]>(loadSavedDrafts);
@@ -735,6 +740,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     setAdvancePaymentMethod("cash");
     setDiscountValue(0);
     setDiscountType("percentage");
+    setCustomRoundOff(null);
     setActiveDraftId(null);
     setActiveDraftRestored(false);
     if (typeof window !== "undefined") {
@@ -819,6 +825,12 @@ export function CartProvider({ children }: { children: ReactNode }) {
     tax = Number(tax.toFixed(2));
     total = Number(Math.max(0, subtotal + tax).toFixed(2));
   }
+
+  const baseTotalBeforeRound = total;
+  const autoRoundOff =
+    items.length > 0 ? Number((Math.round(baseTotalBeforeRound) - baseTotalBeforeRound).toFixed(2)) : 0;
+  const roundOff = items.length > 0 ? (customRoundOff !== null ? customRoundOff : autoRoundOff) : 0;
+  total = items.length > 0 ? Number(Math.max(0, baseTotalBeforeRound + roundOff).toFixed(2)) : 0;
 
   const count = items.reduce((s, i) => s + i.qty, 0);
 
@@ -1096,6 +1108,18 @@ export function CartProvider({ children }: { children: ReactNode }) {
     setAdvancePaymentMethod(bill.advancePaymentMethod === "online" ? "online" : "cash");
     setDiscountType("flat");
     setDiscountValue(Number(bill.discount || 0));
+    const discNum = Number(bill.discount || 0);
+    const subNum = Number(bill.subtotal || 0);
+    const taxNum = Number(bill.tax || 0);
+    const totNum = Number(bill.total || 0);
+    const isPostDisc =
+      discNum > 0
+        ? Math.abs(totNum - (subNum + taxNum)) <= Math.abs(totNum - (subNum + taxNum - discNum))
+        : true;
+    const origBase = isPostDisc ? subNum + taxNum : subNum + taxNum - discNum;
+    const existingRoundOff = Number((totNum - origBase).toFixed(2));
+    const origAutoRoundOff = Number((Math.round(origBase) - origBase).toFixed(2));
+    setCustomRoundOff(Math.abs(existingRoundOff - origAutoRoundOff) >= 0.005 ? existingRoundOff : null);
   }, []);
 
   const exitEditMode = useCallback(() => {
@@ -1109,6 +1133,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     setAdvancePaymentMethod("cash");
     setDiscountValue(0);
     setDiscountType("percentage");
+    setCustomRoundOff(null);
     setActiveDraftId(null);
     setActiveDraftRestored(false);
     if (typeof window !== "undefined") {
@@ -1130,6 +1155,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
         grossTotal,
         subtotal,
         tax,
+        roundOff,
+        autoRoundOff,
+        isCustomRoundOff: customRoundOff !== null,
+        setCustomRoundOff,
         total,
         count,
         customer,

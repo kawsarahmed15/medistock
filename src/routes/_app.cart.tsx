@@ -372,6 +372,7 @@ function CartPage() {
   const partyDropdownRef = useRef<HTMLDivElement>(null);
   const discountPctInputRef = useRef<HTMLInputElement>(null);
   const discountFlatInputRef = useRef<HTMLInputElement>(null);
+  const roundOffInputRef = useRef<HTMLInputElement>(null);
   const savePaymentBtnRef = useRef<HTMLButtonElement>(null);
 
   const handleExitEditMode = () => {
@@ -1294,8 +1295,21 @@ function CartPage() {
     width: 720,
   });
 
+  const [roundOffInput, setRoundOffInput] = useState("");
+  const [roundOffFocused, setRoundOffFocused] = useState(false);
+
+  useEffect(() => {
+    if (!roundOffFocused) {
+      setRoundOffInput(
+        cart.roundOff === 0
+          ? "0.00"
+          : `${cart.roundOff > 0 ? "+" : ""}${cart.roundOff.toFixed(2)}`,
+      );
+    }
+  }, [cart.roundOff, roundOffFocused]);
+
   const grossTotal = cart.grossTotal;
-  const roundOff = cart.total - (cart.subtotal + cart.tax);
+  const roundOff = cart.roundOff;
   const billDiscountPct =
     grossTotal > 0 && cart.discount > 0 ? (cart.discount / grossTotal) * 100 : 0;
   const billDiscountPctStr =
@@ -3302,8 +3316,9 @@ function CartPage() {
                         }
                       } else if (e.key === "Enter") {
                         e.preventDefault();
-                        savePaymentBtnRef.current?.focus();
-                        savePaymentBtnRef.current?.scrollIntoView({ block: "nearest" });
+                        roundOffInputRef.current?.focus();
+                        roundOffInputRef.current?.select();
+                        roundOffInputRef.current?.scrollIntoView({ block: "nearest" });
                       }
                     }}
                     className={cn(
@@ -3359,19 +3374,107 @@ function CartPage() {
                 <span>SGST</span>
                 <span className="font-mono font-medium text-foreground">₹{(cart.tax / 2).toFixed(2)}</span>
               </div>
-              {Math.abs(roundOff) >= 0.01 && (
-                <div className="flex justify-between text-muted-foreground text-[11px] pt-1 border-t border-border">
-                  <span>Round Off</span>
-                  <span className="font-mono text-foreground">
-                    {roundOff >= 0 ? "+" : ""}₹{roundOff.toFixed(2)}
-                  </span>
-                </div>
-              )}
             </div>
           </div>
 
           {/* Bottom Net Payable & Buttons */}
           <div className="pt-2.5 border-t border-border flex flex-col gap-2">
+            {/* Editable Round Off Box (above Net Payable) */}
+            <div className="p-2 bg-muted/40 border border-border rounded-lg flex items-center justify-between gap-2 shadow-2xs">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] font-bold text-foreground uppercase tracking-wider">
+                  Round Off
+                </span>
+                {cart.isCustomRoundOff && (
+                  <button
+                    type="button"
+                    onClick={() => cart.setCustomRoundOff(null)}
+                    className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer"
+                    title={`Reset to automatic round off (${cart.autoRoundOff >= 0 ? "+" : ""}${cart.autoRoundOff.toFixed(2)})`}
+                  >
+                    Auto
+                  </button>
+                )}
+              </div>
+              <div
+                className={cn(
+                  "w-28 flex items-center border rounded px-2 py-1 transition-colors",
+                  roundOffFocused
+                    ? "!bg-primary !border-primary !text-primary-foreground"
+                    : "bg-background border-border text-foreground",
+                )}
+              >
+                <span
+                  className={cn(
+                    "text-[11px] font-mono mr-1 font-bold",
+                    roundOffFocused ? "!text-primary-foreground/80" : "text-muted-foreground",
+                  )}
+                >
+                  ₹
+                </span>
+                <input
+                  ref={roundOffInputRef}
+                  type="text"
+                  inputMode="text"
+                  placeholder="0.00"
+                  aria-label="Round Off Amount"
+                  value={roundOffInput}
+                  onFocus={(e) => {
+                    setRoundOffFocused(true);
+                    e.target.select();
+                  }}
+                  onBlur={() => {
+                    setRoundOffFocused(false);
+                    const trimmed = roundOffInput.trim();
+                    if (trimmed === "" || trimmed === "+" || trimmed === "-" || trimmed === ".") {
+                      cart.setCustomRoundOff(null);
+                      return;
+                    }
+                    const parsed = parseFloat(trimmed);
+                    if (!isNaN(parsed)) {
+                      cart.setCustomRoundOff(Number(parsed.toFixed(2)));
+                    } else {
+                      cart.setCustomRoundOff(null);
+                    }
+                  }}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === "" || /^[+-]?\d*\.?\d*$/.test(val)) {
+                      setRoundOffInput(val);
+                      if (val === "") {
+                        cart.setCustomRoundOff(null);
+                        return;
+                      }
+                      if (val === "+" || val === "-" || val === "." || val === "+." || val === "-.") {
+                        return;
+                      }
+                      const num = parseFloat(val);
+                      if (!isNaN(num)) {
+                        cart.setCustomRoundOff(Number(num.toFixed(2)));
+                      }
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === "ArrowDown") {
+                      e.preventDefault();
+                      savePaymentBtnRef.current?.focus();
+                      savePaymentBtnRef.current?.scrollIntoView({ block: "nearest" });
+                    } else if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      discountFlatInputRef.current?.focus();
+                      discountFlatInputRef.current?.select();
+                    }
+                  }}
+                  className={cn(
+                    "w-full text-right font-mono text-xs font-semibold outline-none bg-transparent",
+                    roundOffFocused
+                      ? "!text-primary-foreground placeholder:!text-primary-foreground/70"
+                      : "text-foreground",
+                  )}
+                />
+              </div>
+            </div>
+
             <div className="flex items-baseline justify-between">
               <span className="text-[11px] uppercase font-bold text-foreground">Net Payable</span>
               <span className="font-mono font-extrabold text-xl text-primary">
@@ -3395,8 +3498,8 @@ function CartPage() {
                 if (e.key === "ArrowUp") {
                   e.preventDefault();
                   e.stopPropagation();
-                  discountPctInputRef.current?.focus();
-                  discountPctInputRef.current?.select();
+                  roundOffInputRef.current?.focus();
+                  roundOffInputRef.current?.select();
                 } else if (e.key === "ArrowLeft") {
                   e.preventDefault();
                   e.stopPropagation();
