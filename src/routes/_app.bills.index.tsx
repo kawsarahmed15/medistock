@@ -569,15 +569,32 @@ function BillsPage() {
     });
   }, [cart.drafts, query]);
 
-  const totalForRange = filtered.reduce((s, b) => (b.status === "rejected" ? s : s + b.total), 0);
-  const cashTotal = filtered
-    .filter((b) => b.paymentMethod === "cash" && b.status !== "rejected")
+  const includedForTotals = useMemo(() => {
+    const invBills = filtered.filter(
+      (b) => !b.number.startsWith("SR-") && b.status !== "rejected",
+    );
+    return filtered.filter((b) => {
+      if (b.status === "rejected") return false;
+      if (statusTab !== "returns" && b.number.startsWith("SR-")) {
+        const notes = b.customerNotes || "";
+        const parentInFiltered = invBills.some(
+          (inv) => notes.includes(inv.number) || notes.includes(inv.id),
+        );
+        if (parentInFiltered) return false;
+      }
+      return true;
+    });
+  }, [filtered, statusTab]);
+
+  const totalForRange = includedForTotals.reduce((s, b) => s + b.total, 0);
+  const cashTotal = includedForTotals
+    .filter((b) => b.paymentMethod === "cash")
     .reduce((s, b) => s + b.total, 0);
-  const onlineTotal = filtered
-    .filter((b) => b.paymentMethod === "online" && b.status !== "rejected")
+  const onlineTotal = includedForTotals
+    .filter((b) => b.paymentMethod === "online")
     .reduce((s, b) => s + b.total, 0);
-  const creditTotal = filtered
-    .filter((b) => b.paymentMethod === "credit" && b.status !== "rejected")
+  const creditTotal = includedForTotals
+    .filter((b) => b.paymentMethod === "credit")
     .reduce((s, b) => s + b.total, 0);
 
   const setPay = (p: PayFilter) => {
